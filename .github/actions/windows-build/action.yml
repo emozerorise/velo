@@ -1,0 +1,57 @@
+name: Prepare Windows build
+description: Restore dependencies and verify pinned downloads before use
+inputs:
+  profile:
+    description: Separate debug test and release installer caches
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+        cache: npm
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-msvc
+        components: clippy, rustfmt
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ${{ runner.temp }}/vulkan-sdk.exe
+          src-tauri/windows-deps/mpv.7z
+          src-tauri/windows-deps/vulkan.zip
+        key: windows-downloads-${{ hashFiles('scripts/windows-mpv.json', '.github/actions/windows-build/action.yml') }}
+    - name: Install pinned Vulkan SDK for Whisper GPU compute
+      shell: pwsh
+      run: |
+        $version = '1.4.363.0'
+        $installer = Join-Path $env:RUNNER_TEMP 'vulkan-sdk.exe'
+        $sdk = Join-Path $env:RUNNER_TEMP "VulkanSDK-$version"
+        if (!(Test-Path $installer)) { Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" -OutFile $installer }
+        $expected = '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141'
+        if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) {
+          throw 'Vulkan SDK checksum mismatch'
+        }
+        # The Qt installer contains multiple archives; 7-Zip only extracts the tools.
+        # Copy-only installation avoids changing the runner's registry or system PATH.
+        $process = Start-Process -FilePath $installer -ArgumentList @('--root', "`"$sdk`"", '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1') -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Vulkan SDK installer failed: $($process.ExitCode)" }
+        foreach ($relative in @('Include/vulkan/vulkan.h', 'Lib/vulkan-1.lib', 'Bin/glslc.exe')) {
+          if (-not (Test-Path -LiteralPath (Join-Path $sdk $relative))) { throw "Vulkan SDK missing $relative" }
+        }
+        "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
+        (Join-Path $sdk 'Bin') | Out-File -FilePath $env:GITHUB_PATH -Append
+    - uses: swatinem/rust-cache@v2
+      with:
+        # rust-cache joins the target to the workspace, even for absolute paths.
+        workspaces: src-tauri -> ../../../../vt
+        shared-key: windows-${{ inputs.profile }}
+        key: vulkan-ninja-${{ hashFiles('scripts/windows-mpv.json', '.github/actions/windows-build/action.yml') }}
+        save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/codex/actions-timing/') }}
+    - name: Prepare pinned libmpv
+      shell: pwsh
+      run: ./scripts/setup-windows.ps1

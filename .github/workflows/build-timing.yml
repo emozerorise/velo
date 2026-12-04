@@ -1,0 +1,32 @@
+name: Build timing and cache warmup
+on:
+  push:
+    branches: [main, 'codex/actions-timing/**']
+    paths:
+      - '.github/actions/windows-build/**'
+      - '.github/workflows/build-timing.yml'
+      - '.github/workflows/windows-preview.yml'
+      - '.github/workflows/mac-build.yml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'scripts/windows-mpv.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: Also exercise the Windows Preview installer
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  mac:
+    uses: ./.github/workflows/mac-build.yml
+    with:
+      ref: ${{ github.sha }}
+  windows:
+    uses: ./.github/workflows/windows-preview.yml
+    with:
+      ref: ${{ github.sha }}
+      rehearse: true
+      preview: ${{ inputs.preview == true }}

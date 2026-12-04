@@ -11,69 +11,40 @@ on:
       preview:
         type: boolean
         default: true
+      rehearse:
+        type: boolean
+        default: false
+  workflow_dispatch:
   pull_request:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-windows-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  VELO_PREVIEW: ${{ github.event_name == 'pull_request' || inputs.preview }}
+  # MSBuild's file tracker exceeds MAX_PATH inside Vulkan's nested shader build.
+  CMAKE_GENERATOR: Ninja
+  # The explicit release target adds enough nesting to exceed MSVC PDB limits.
+  CARGO_TARGET_DIR: D:/vt
+  GGML_NATIVE: 'OFF'
+  GGML_AVX: 'OFF'
+  GGML_AVX2: 'OFF'
+  GGML_FMA: 'OFF'
+  GGML_F16C: 'OFF'
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
 jobs:
-  build:
+  checks:
+    if: github.event_name != 'workflow_dispatch' || inputs.ref != ''
     runs-on: windows-2022
-    env:
-      VELO_PREVIEW: ${{ github.event_name == 'pull_request' || inputs.preview }}
-      # MSBuild's file tracker exceeds MAX_PATH inside Vulkan's nested shader build.
-      CMAKE_GENERATOR: Ninja
-      # The explicit release target adds enough nesting to exceed MSVC PDB limits.
-      CARGO_TARGET_DIR: D:/vt
-      GGML_NATIVE: 'OFF'
-      GGML_AVX: 'OFF'
-      GGML_AVX2: 'OFF'
-      GGML_FMA: 'OFF'
-      GGML_F16C: 'OFF'
-      LIBCLANG_PATH: C:\Program Files\LLVM\bin
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/windows-build
         with:
-          node-version: 20
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-          components: clippy, rustfmt
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Install pinned Vulkan SDK for Whisper GPU compute
-        shell: pwsh
-        run: |
-          $version = '1.4.363.0'
-          $installer = Join-Path $env:RUNNER_TEMP 'vulkan-sdk.exe'
-          $sdk = Join-Path $env:RUNNER_TEMP "VulkanSDK-$version"
-          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" -OutFile $installer
-          $expected = '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141'
-          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) {
-            throw 'Vulkan SDK checksum mismatch'
-          }
-          # The Qt installer contains multiple archives; 7-Zip only extracts the tools.
-          # Copy-only installation avoids changing the runner's registry or system PATH.
-          $process = Start-Process -FilePath $installer -ArgumentList @('--root', "`"$sdk`"", '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1') -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Vulkan SDK installer failed: $($process.ExitCode)" }
-          foreach ($relative in @('Include/vulkan/vulkan.h', 'Lib/vulkan-1.lib', 'Bin/glslc.exe')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $sdk $relative))) { throw "Vulkan SDK missing $relative" }
-          }
-          "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
-          (Join-Path $sdk 'Bin') | Out-File -FilePath $env:GITHUB_PATH -Append
-      - uses: swatinem/rust-cache@v2
-        with:
-          # rust-cache joins the target to the workspace, even for absolute paths.
-          workspaces: src-tauri -> ../../../../vt
-          cache-on-failure: true
-          key: vulkan-ninja
-      - name: Prepare pinned libmpv
-        shell: pwsh
-        run: ./scripts/setup-windows.ps1
+          profile: checks
       - name: Verify checksum rejection
         shell: pwsh
         run: |
@@ -94,6 +65,18 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --no-fail-fast
+
+  build:
+    if: github.event_name != 'workflow_dispatch' || inputs.ref != ''
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/windows-build
+        with:
+          profile: bundle
+      - run: npm ci
       - name: Build NSIS installer for the requested channel
         shell: pwsh
         run: |
@@ -101,24 +84,6 @@ jobs:
           if ($env:VELO_PREVIEW -eq 'true') { $buildArgs += @('--config', 'src-tauri/tauri.preview.conf.json') }
           npm run tauri build -- @buildArgs
           if ($LASTEXITCODE -ne 0) { throw 'NSIS build failed' }
-      - name: Build local transcription benchmark
-        shell: pwsh
-        run: |
-          cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc --example transcription_bench
-          if ($LASTEXITCODE -ne 0) { throw 'Transcription benchmark build failed' }
-          $dest = 'src-tauri/target/transcription-benchmark'
-          New-Item -ItemType Directory -Force $dest | Out-Null
-          Copy-Item D:/vt/x86_64-pc-windows-msvc/release/examples/transcription_bench.exe $dest
-          Copy-Item src-tauri/windows-deps/libmpv-2.dll,src-tauri/windows-deps/vulkan-1.dll,src-tauri/windows-deps/NOTICE.txt,src-tauri/windows-deps/provenance.json $dest
-          Copy-Item LICENSE "$dest/VELO-LICENSE.txt"
-          New-Item -ItemType Directory -Force "$dest/licenses" | Out-Null
-          Copy-Item src-tauri/windows-deps/VulkanRT-License.txt,docs/licenses/mpv-LICENSE.GPL.txt,docs/licenses/mpv-Copyright.txt "$dest/licenses"
-          @{ source_commit = '${{ github.event.pull_request.head.sha || github.sha }}'; build_commit = (git rev-parse HEAD); backend = 'Vulkan'; model = 'ggml-large-v3-turbo-q5_0.bin' } | ConvertTo-Json | Set-Content "$dest/build-info.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-transcription-benchmark-x64
-          if-no-files-found: error
-          path: src-tauri/target/transcription-benchmark/
       - name: Install and launch with clean PATH
         shell: pwsh
         run: |
@@ -138,7 +103,7 @@ jobs:
       # Sign only the final, smoke-tested NSIS bytes. PR and Preview builds
       # never need the production signing key.
       - name: Sign stable Windows installer
-        if: github.event_name != 'pull_request' && !inputs.preview
+        if: github.event_name != 'pull_request' && !inputs.preview && !inputs.rehearse
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -151,19 +116,20 @@ jobs:
           node node_modules/@tauri-apps/cli/tauri.js signer sign --password '' "$installer"
           test -s "$installer.sig"
       - name: Verify installer signature against the app key
-        if: github.event_name != 'pull_request' && !inputs.preview
+        if: github.event_name != 'pull_request' && !inputs.preview && !inputs.rehearse
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $env:VELO_UPDATE_ARCHIVE = (Resolve-Path "src-tauri/target/windows-installer-artifact/Velo_${version}_x64-setup.exe").Path
-          cargo test --manifest-path src-tauri/Cargo.toml --test update_signature
+          cargo test --locked --manifest-path scripts/verify-update/Cargo.toml --test update_signature
       - uses: actions/upload-artifact@v4
+        if: inputs.rehearse != true
         with:
           name: ${{ env.VELO_PREVIEW == 'true' && 'windows-preview-x64' || 'windows-stable-x64' }}
           if-no-files-found: error
           path: src-tauri/target/windows-installer-artifact/
       - name: Verify production installer alongside Preview on PRs
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (inputs.rehearse && inputs.preview)
         shell: pwsh
         run: |
           npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
@@ -173,3 +139,33 @@ jobs:
           $installer = node scripts/prepare-windows-asset.mjs $source
           if ($LASTEXITCODE -ne 0) { throw 'Preparing production installer failed' }
           ./scripts/test-windows-installer.ps1 -Installer $installer -TestUpdate
+
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' && inputs.ref == ''
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: ./.github/actions/windows-build
+        with:
+          profile: bundle
+      - run: npm ci
+      - name: Build local transcription benchmark
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc --example transcription_bench
+          if ($LASTEXITCODE -ne 0) { throw 'Transcription benchmark build failed' }
+          $dest = 'src-tauri/target/transcription-benchmark'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item D:/vt/x86_64-pc-windows-msvc/release/examples/transcription_bench.exe $dest
+          Copy-Item src-tauri/windows-deps/libmpv-2.dll,src-tauri/windows-deps/vulkan-1.dll,src-tauri/windows-deps/NOTICE.txt,src-tauri/windows-deps/provenance.json $dest
+          Copy-Item LICENSE "$dest/VELO-LICENSE.txt"
+          New-Item -ItemType Directory -Force "$dest/licenses" | Out-Null
+          Copy-Item src-tauri/windows-deps/VulkanRT-License.txt,docs/licenses/mpv-LICENSE.GPL.txt,docs/licenses/mpv-Copyright.txt "$dest/licenses"
+          @{ source_commit = '${{ github.event.pull_request.head.sha || github.sha }}'; build_commit = (git rev-parse HEAD); backend = 'Vulkan'; model = 'ggml-large-v3-turbo-q5_0.bin' } | ConvertTo-Json | Set-Content "$dest/build-info.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-transcription-benchmark-x64
+          if-no-files-found: error
+          path: src-tauri/target/transcription-benchmark/

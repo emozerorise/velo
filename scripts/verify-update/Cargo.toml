@@ -1,0 +1,15 @@
+[package]
+name = "velo-update-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Run the same tamper and public-key checks without linking the desktop app.
+[[test]]
+name = "update_signature"
+path = "../../src-tauri/tests/update_signature.rs"
+
+[dev-dependencies]
+base64 = "0.22"
+minisign-verify = "0.3"
+serde_json = "1"
