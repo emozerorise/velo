@@ -332,6 +332,7 @@ export const th: Messages = {
   'summary.replacingParts': 'กำลังเขียนส่วนที่ต้องแก้จากต้นฉบับใหม่',
   'summary.assemblingParts': 'กำลังรวมสรุปแต่ละช่วง',
   'summary.workLimit': 'ไฟล์นี้ต้องประมวลผลเกินจำนวนคำขอที่กำหนดไว้เพื่อความปลอดภัย ยังไม่ได้บันทึกสรุปใหม่',
+  'summary.gatewayInvalidSources': 'บทสรุปจาก Gateway มีจุดอ้างอิงไม่ครบหรือไม่ตรงกับต้นฉบับ จึงยังไม่ได้บันทึกสรุปใหม่',
   'summary.reviewUnstable': 'ตรวจซ้ำแล้วยังพบเงื่อนไขขัดแย้งหรือขาดหายหลังแก้ไข ยังไม่ได้บันทึกสรุปใหม่ โปรดตรวจบทถอดเสียงก่อนลองอีกครั้ง',
   'summary.reviewInvalid': 'AI ส่งผลตรวจต้นฉบับในรูปแบบไม่ถูกต้อง ยังไม่ได้บันทึกสรุปใหม่ กรุณาลองอีกครั้ง',
   'summary.layoutUnsupportedParts': 'prompt นี้กำหนดจำนวนคำหรือรูปแบบรวมที่ไม่รองรับการแบ่งเขียน ลองใช้ย่อหน้า รายการ หรือหัวข้อ โดยไม่กำหนดโควตารวมตายตัว ยังไม่ได้บันทึกสรุปใหม่',
@@ -422,6 +423,8 @@ export const th: Messages = {
   'settings.aiProvider.ollama': 'Ollama (ในเครื่องนี้)',
   'settings.aiProvider.openai': 'เข้ากันได้กับ OpenAI',
   'settings.aiProvider.deepseek': 'DeepSeek',
+  'settings.aiProvider.custom': 'Custom (เข้ากันได้กับ OpenAI)',
+  'settings.aiCustomHint': 'กรอก URL หลักของเซิร์ฟเวอร์ รวม /v1 หากจำเป็น แล้วบันทึก API key กดทดสอบเพื่อดูรายชื่อโมเดล หรือกรอกชื่อโมเดลเองได้',
   'settings.aiDeepSeekHint':
     'บันทึก API key ของ DeepSeek ด้านล่าง แล้วกดทดสอบเพื่อเลือกโมเดล ปิดโหมดคิดวิเคราะห์สำหรับงานสรุปไว้ให้แล้ว',
   'settings.aiBaseUrl': 'ที่อยู่เซิร์ฟเวอร์',

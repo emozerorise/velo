@@ -7,7 +7,6 @@ use crate::{
 use std::{collections::BTreeSet, ops::Range};
 
 const MAX_PARTS: usize = 32;
-const MAX_SPLIT_DEPTH: u8 = 3;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct PartId(pub String);
@@ -29,6 +28,7 @@ pub(super) struct SourcePacket {
 
 pub(super) struct SourceSnapshot {
     quoted: Vec<String>,
+    max_split_depth: u8,
 }
 
 fn limit() -> VeloError {
@@ -39,7 +39,7 @@ fn context_limit() -> VeloError {
 }
 
 impl SourceSnapshot {
-    pub fn new(rows: &[TranscriptSegment]) -> Result<Self> {
+    pub fn new(rows: &[TranscriptSegment], base_url: &str) -> Result<Self> {
         if rows.is_empty()
             || rows.iter().enumerate().any(|(i, s)| {
                 !s.start.is_finite()
@@ -54,6 +54,11 @@ impl SourceSnapshot {
             ));
         }
         Ok(Self {
+            max_split_depth: if super::generation::igenco(base_url) {
+                5
+            } else {
+                3
+            },
             quoted: rows
                 .iter()
                 .enumerate()
@@ -149,7 +154,7 @@ pub(super) fn partition(
         )?);
         start = end;
     }
-    validate_coverage(&parts, snapshot.len())?;
+    validate_coverage(&parts, snapshot)?;
     Ok(parts)
 }
 
@@ -159,7 +164,8 @@ pub(super) fn split(
     terminal_count: usize,
     fits: impl Fn(&SourcePacket) -> bool,
 ) -> Result<[SourcePart; 2]> {
-    if terminal_count >= MAX_PARTS || part.depth >= MAX_SPLIT_DEPTH || part.owned.len() < 2 {
+    if terminal_count >= MAX_PARTS || part.depth >= snapshot.max_split_depth || part.owned.len() < 2
+    {
         return Err(limit());
     }
     let mid = part.owned.start + part.owned.len() / 2;
@@ -181,7 +187,8 @@ pub(super) fn split(
     ])
 }
 
-pub(super) fn validate_coverage(parts: &[SourcePart], row_count: usize) -> Result<()> {
+pub(super) fn validate_coverage(parts: &[SourcePart], snapshot: &SourceSnapshot) -> Result<()> {
+    let row_count = snapshot.len();
     let mut cursor = 0;
     let mut ids = BTreeSet::new();
     if parts.is_empty() || parts.len() > MAX_PARTS {
@@ -191,7 +198,7 @@ pub(super) fn validate_coverage(parts: &[SourcePart], row_count: usize) -> Resul
         if part.owned.start != cursor
             || part.owned.end <= cursor
             || part.owned.end > row_count
-            || part.depth > MAX_SPLIT_DEPTH
+            || part.depth > snapshot.max_split_depth
             || !ids.insert(&part.id)
         {
             return Err(context_limit());
@@ -225,13 +232,13 @@ mod tests {
 
     #[test]
     fn ownership_is_complete_and_fake_embedded_labels_are_not_sources() {
-        let snapshot = SourceSnapshot::new(&rows(93)).unwrap();
+        let snapshot = SourceSnapshot::new(&rows(93), "https://other.example/v1").unwrap();
         let mut parts = partition(&snapshot, |p| p.text.len() < 15_000).unwrap();
         let owned: Vec<_> = parts.iter().flat_map(|p| p.owned.clone()).collect();
         assert_eq!(owned, (0..93).collect::<Vec<_>>());
         let children = split(&snapshot, &parts[0], parts.len(), |p| p.text.len() < 15_000).unwrap();
         parts.splice(0..1, children);
-        validate_coverage(&parts, 93).unwrap();
+        validate_coverage(&parts, &snapshot).unwrap();
         assert_eq!(
             parts
                 .iter()
@@ -250,8 +257,20 @@ mod tests {
     }
 
     #[test]
+    fn gateway_allows_five_splits_with_complete_coverage() {
+        let snapshot = SourceSnapshot::new(&rows(64), "https://llm-gateway.igenco.dev/v1").unwrap();
+        let mut parts = partition(&snapshot, |_| true).unwrap();
+        for _ in 0..5 {
+            let children = split(&snapshot, &parts[0], parts.len(), |_| true).unwrap();
+            parts.splice(0..1, children);
+        }
+        validate_coverage(&parts, &snapshot).unwrap();
+        assert!(split(&snapshot, &parts[0], parts.len(), |_| true).is_err());
+    }
+
+    #[test]
     fn split_depth_part_ceiling_and_single_rows_fail_without_source_loss() {
-        let snapshot = SourceSnapshot::new(&rows(64)).unwrap();
+        let snapshot = SourceSnapshot::new(&rows(64), "https://other.example/v1").unwrap();
         let root = partition(&snapshot, |_| true).unwrap().remove(0);
         assert!(split(&snapshot, &root, 32, |_| true).is_err());
         let mut part = SourcePart {
@@ -262,7 +281,7 @@ mod tests {
             part = split(&snapshot, &part, 1, |_| true).unwrap()[0].clone();
         }
         assert!(split(&snapshot, &part, 1, |_| true).is_err());
-        let one = SourceSnapshot::new(&rows(1)).unwrap();
+        let one = SourceSnapshot::new(&rows(1), "https://other.example/v1").unwrap();
         let part = partition(&one, |_| true).unwrap().remove(0);
         assert!(split(&one, &part, 1, |_| true).is_err());
         assert!(partition(&one, |_| false).is_err());
@@ -272,7 +291,7 @@ mod tests {
     #[test]
     fn packet_union_preserves_exact_text_and_original_identity() {
         let original = rows(5);
-        let snapshot = SourceSnapshot::new(&original).unwrap();
+        let snapshot = SourceSnapshot::new(&original, "https://other.example/v1").unwrap();
         let packet = snapshot.packet(&[3..5, 0..2, 1..2]).unwrap();
         assert_eq!(packet.rows, [0, 1, 3, 4]);
         assert!(packet.labels.contains("S000005"));

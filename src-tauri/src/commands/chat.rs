@@ -43,7 +43,6 @@ pub fn status_from_snapshot(
     let mut url = reqwest::Url::parse(&settings.base_url)
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
-    let safe = crate::chat::valid_base_url(&settings.base_url);
     if let Some(url) = url.as_mut() {
         let _ = url.set_username("");
         let _ = url.set_password(None);
@@ -57,9 +56,7 @@ pub fn status_from_snapshot(
         model: settings.model.clone(),
         base_url: url.map(|u| u.to_string()).unwrap_or_default(),
         remote: !crate::summary::is_local(&settings.base_url),
-        configured: safe
-            && !settings.model.trim().is_empty()
-            && matches!(settings.provider.as_str(), "ollama" | "openai" | "deepseek"),
+        configured: crate::chat::configured(settings),
         has_key,
     }
 }
@@ -111,7 +108,7 @@ pub async fn chat_send(
     let (path, transcript, cached_summary) =
         load_snapshot(&path, &transcripts.store, &summary.store)?;
     let settings = storage.settings.load().summary;
-    if !crate::chat::valid_base_url(&settings.base_url) {
+    if !crate::chat::configured(&settings) {
         return Err(ChatFailure::new(ChatErrorCode::NotConfigured));
     }
     let language =

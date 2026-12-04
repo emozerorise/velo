@@ -93,7 +93,7 @@ pub trait ChatDialect: Send + Sync {
 
 pub fn dialect_for(provider: &str) -> Box<dyn ChatDialect> {
     match provider {
-        "openai" => Box::new(OpenAi),
+        "openai" | "custom" | "igenco" => Box::new(OpenAi),
         "deepseek" => Box::new(DeepSeek),
         _ => Box::new(Ollama),
     }
@@ -711,6 +711,27 @@ async fn stream_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_gateway_uses_openai_routes_and_enables_chat() {
+        let base = "https://llm-gateway.igenco.dev/v1";
+        let dialect = dialect_for("custom");
+        assert_eq!(dialect.chat_url(base), format!("{base}/chat/completions"));
+        assert_eq!(dialect.models_url(base), format!("{base}/models"));
+        let settings = crate::storage::settings_store::SummarySettings {
+            provider: "custom".into(),
+            base_url: base.into(),
+            model: "gateway-model".into(),
+            ..Default::default()
+        };
+        let status = crate::commands::chat::status_from_snapshot(
+            "/sample.mp3".into(),
+            &settings,
+            true,
+            true,
+        );
+        assert!(status.configured);
+    }
 
     fn text_of(frame: Frame) -> Option<String> {
         match frame {

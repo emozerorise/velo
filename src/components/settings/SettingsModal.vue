@@ -221,11 +221,16 @@
             <option value="ollama">{{ t('settings.aiProvider.ollama') }}</option>
             <option value="openai">{{ t('settings.aiProvider.openai') }}</option>
             <option value="deepseek">{{ t('settings.aiProvider.deepseek') }}</option>
+            <option value="igenco">IGENCO</option>
+            <option value="custom">{{ t('settings.aiProvider.custom') }}</option>
           </select>
         </div>
 
         <p v-if="providerSelection === 'deepseek'" class="text-xs text-fg/55 leading-relaxed">
           {{ t('settings.aiDeepSeekHint') }}
+        </p>
+        <p v-if="providerSelection === 'custom'" class="text-xs text-fg/55 leading-relaxed">
+          {{ t('settings.aiCustomHint') }}
         </p>
 
         <!-- Server Address -->
@@ -236,6 +241,8 @@
           </div>
           <input
             v-model="localSettings.summary.base_url"
+            :readonly="providerSelection === 'igenco'"
+            :placeholder="providerSelection === 'custom' ? 'https://your-server.example/v1' : undefined"
             type="text"
             spellcheck="false"
             class="w-52 shrink-0 bg-inset/40 border border-fg/15 rounded-lg px-3 py-1.5 text-xs text-fg outline-none font-mono"

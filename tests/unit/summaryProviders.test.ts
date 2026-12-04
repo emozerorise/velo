@@ -14,6 +14,48 @@ import { providerHost, providerIsRemote } from '@/utils/providerLocation';
 describe('summary provider presets', () => {
   beforeEach(() => setActivePinia(createPinia()));
 
+  it('keeps IGENCO separate from arbitrary custom gateways', () => {
+    const current = useSettingsStore().settings.summary;
+    const gateway = selectSummaryProvider(current, 'igenco');
+    expect(gateway).toMatchObject({
+      provider: 'igenco',
+      base_url: 'https://llm-gateway.igenco.dev/v1',
+      model: 'gpt-6-luna',
+    });
+    expect(selectSummaryProvider(gateway, 'custom')).toMatchObject({ base_url: '', model: '' });
+    expect(selectSummaryProvider(gateway, 'openai').model).toBe('');
+    const existing = { ...gateway, provider: 'openai', model: 'selected-model' };
+    expect(selectSummaryProvider(existing, 'igenco').model).toBe('selected-model');
+  });
+
+  it('starts Custom with an empty address and model, preserving summary preferences', () => {
+    const current = useSettingsStore().settings.summary;
+    const selected = selectSummaryProvider(current, 'custom');
+    expect(selected).toEqual({ ...current, provider: 'custom', base_url: '', model: '' });
+    const saved = { ...selected, base_url: 'https://llm-gateway.igenco.dev/v1', model: 'gateway-model' };
+    expect(selectSummaryProvider(saved, 'custom')).toEqual(saved);
+    expect(selectSummaryProvider(saved, 'ollama').model).toBe('qwen3:30b-instruct');
+    expect(selectSummaryProvider(saved, 'openai').model).toBe('');
+  });
+
+  it.each(['en', 'th'])('offers Custom with URL and key fields (%s)', async (locale) => {
+    setLocale(locale);
+    const store = useSettingsStore();
+    store.openSettings('ai');
+    store.settings.summary = {
+      ...store.settings.summary,
+      provider: 'custom',
+      base_url: 'https://llm-gateway.igenco.dev/v1',
+      model: 'gateway-model',
+    };
+    const context: { teleports?: Record<string, string> } = {};
+    await renderToString(createSSRApp(SettingsModal).use(getActivePinia()!), context);
+    const html = context.teleports?.body ?? '';
+    expect(html).toContain('value="custom" selected>');
+    expect(html).toContain('https://llm-gateway.igenco.dev/v1');
+    expect(html).toContain('type="password"');
+  });
+
   it('selects DeepSeek without carrying a local model to its API', () => {
     const current = useSettingsStore().settings.summary;
     current.language = 'th';

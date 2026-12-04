@@ -108,7 +108,7 @@ pub struct SummarySettings {
     pub format: SummaryFormat,
     #[serde(default)]
     pub meeting_detail: MeetingDetail,
-    /// "ollama" | "openai" | "deepseek"
+    /// "ollama" | "openai" | "deepseek" | "custom" | "igenco"
     pub provider: String,
     /// The provider's documented base URL, including a version segment
     /// only if required (OpenAI wants /v1; DeepSeek wants the bare root).

@@ -333,6 +333,8 @@ async fn runner_uses_each_dialect_and_emits_matching_grounding_metadata() {
     for (provider, frame) in [
         ("ollama", "{\"message\":{\"content\":\"answer [00:00]\"},\"done\":true}\n"),
         ("openai", "data: {\"choices\":[{\"delta\":{\"content\":\"answer [00:00]\"},\"finish_reason\":\"stop\"}]}\n"),
+        ("igenco", "data: {\"choices\":[{\"delta\":{\"content\":\"answer [00:00]\"},\"finish_reason\":\"stop\"}]}\n"),
+        ("custom", "data: {\"choices\":[{\"delta\":{\"content\":\"answer [00:00]\"},\"finish_reason\":\"stop\"}]}\n"),
         ("deepseek", "data: {\"choices\":[{\"delta\":{\"content\":\"answer [00:00]\"},\"finish_reason\":\"stop\"}]}\n"),
     ] {
         let (base, received) = server(ok(frame));
