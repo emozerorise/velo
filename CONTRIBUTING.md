@@ -9,8 +9,8 @@ Use an x64 MSVC developer shell with Rust, Node.js, CMake, Ninja, LLVM/libclang,
 Then run `./scripts/setup-windows.ps1` before Cargo commands.
 This verifies the pinned libmpv checksum and creates the MSVC import library.
 Run `npm ci`, then `npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.preview.conf.json`.
-Omit the Preview config for the production Velo installer. Windows uses manual
-downloads for updates in both channels; macOS retains its in-app updater.
+Omit the Preview config for the production Velo installer. Stable builds on
+Windows and macOS use signed in-app updates. Preview stays isolated.
 The Windows Preview workflow runs the checks and installs/launches both channels on PRs
 with a clean PATH. It is not GPU/microphone acceptance on physical hardware.
 Windows transcription compiles whisper.cpp with Vulkan GPU compute, including
@@ -126,6 +126,30 @@ at the call site, unless the promise genuinely cannot reject.
 job prepares the pinned libmpv import library and runtime before linking.
 
 ---
+
+## Timing desktop builds
+
+**Actions → Build timing and cache warmup** runs both macOS packages and
+Windows checks and installer smoke tests with read-only repository access.
+It skips updater signing, release uploads and publication. Select the optional
+Preview comparison to time both Windows installer paths alongside shared checks.
+Compare elapsed time to the last required job, including queue time. Parallel
+jobs can reduce elapsed time while consuming more runner minutes.
+
+The workflow also runs on relevant dependency and workflow changes on
+`main` and `codex/actions-timing/**`. Run it on `main` after cache eviction
+or a Rust toolchain update to seed caches that tags and PRs can restore.
+Timing branch caches only help subsequent runs on that branch. Use the same
+ref twice to compare cold and warm runs and check the restore logs for hits.
+
+Release jobs verify signed packages with the small locked Cargo manifest in
+`scripts/verify-update`. It runs the same signature and tampering tests as
+the desktop suite. To check an existing package, put its adjacent `.sig`
+file beside it and run:
+
+```bash
+VELO_UPDATE_ARCHIVE=/absolute/path/to/package cargo test --locked --manifest-path scripts/verify-update/Cargo.toml --test update_signature
+```
 
 ## Pull Request Guidelines
 

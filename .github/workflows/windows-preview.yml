@@ -14,6 +14,11 @@ on:
       rehearse:
         type: boolean
         default: false
+      compare_preview:
+        description: Time the PR installer checks alongside the production rehearsal
+        type: boolean
+        default: false
+  # Direct manual runs only produce the optional GPU benchmark artifact.
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -23,7 +28,6 @@ concurrency:
   group: ${{ github.workflow }}-windows-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
-  VELO_PREVIEW: ${{ github.event_name == 'pull_request' || inputs.preview }}
   # MSBuild's file tracker exceeds MAX_PATH inside Vulkan's nested shader build.
   CMAKE_GENERATOR: Ninja
   # The explicit release target adds enough nesting to exceed MSVC PDB limits.
@@ -69,6 +73,14 @@ jobs:
   build:
     if: github.event_name != 'workflow_dispatch' || inputs.ref != ''
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only timing runs may request a second installer job. Both reuse the
+        # same checks job and neither can upload or sign a rehearsal installer.
+        variant: ${{ fromJSON(inputs.rehearse && inputs.compare_preview && '["requested","pr"]' || '["requested"]') }}
+    env:
+      VELO_PREVIEW: ${{ github.event_name == 'pull_request' || inputs.preview == true || matrix.variant == 'pr' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,7 +141,7 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/windows-installer-artifact/
       - name: Verify production installer alongside Preview on PRs
-        if: github.event_name == 'pull_request' || (inputs.rehearse && inputs.preview)
+        if: github.event_name == 'pull_request' || matrix.variant == 'pr'
         shell: pwsh
         run: |
           npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
@@ -151,6 +163,7 @@ jobs:
         with:
           profile: bundle
       - run: npm ci
+      - run: npm run build
       - name: Build local transcription benchmark
         shell: pwsh
         run: |

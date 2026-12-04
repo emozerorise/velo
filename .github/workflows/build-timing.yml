@@ -29,4 +29,5 @@ jobs:
     with:
       ref: ${{ github.sha }}
       rehearse: true
-      preview: ${{ inputs.preview == true }}
+      preview: false
+      compare_preview: ${{ inputs.preview == true || startsWith(github.ref, 'refs/heads/codex/actions-timing/') }}

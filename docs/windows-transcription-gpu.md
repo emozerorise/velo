@@ -21,13 +21,15 @@ with a clean PATH. A regression test rejects CPU-only Windows builds.
 
 ## Reproduce the local benchmark
 
-Build the release example after preparing libmpv and the frontend:
+To build locally, prepare libmpv and the frontend, then run the release example build:
 
 ```powershell
 cargo build --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc --example transcription_bench
 ```
 
-The workflow also uploads `windows-transcription-benchmark-x64`, containing
+For a prebuilt copy, open **Actions → Windows Preview → Run workflow** and
+select the desired ref. This manual job runs independently of PRs and releases.
+Download its `windows-transcription-benchmark-x64` artifact, containing
 the executable, runtime DLLs and build revision. Extract it to a separate
 local folder. Use the same original media and already-downloaded model for
 each run, without playing media or running another transcription concurrently:
