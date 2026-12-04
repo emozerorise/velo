@@ -137,7 +137,12 @@ jobs:
           workspaces: src-tauri
 
       - name: Install build dependencies
-        run: brew install mpv pkg-config cmake dylibbundler
+        run: |
+          brew install mpv pkg-config cmake dylibbundler
+          mpv_lib="$(brew --prefix mpv)/lib"
+          test -f "$mpv_lib/libmpv.dylib"
+          echo "LIBRARY_PATH=$mpv_lib${LIBRARY_PATH:+:$LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$mpv_lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
 
       - run: npm ci
 

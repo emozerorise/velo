@@ -44,7 +44,12 @@ jobs:
           cache-on-failure: true
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
-        run: brew install mpv pkg-config cmake
+        run: |
+          brew install mpv pkg-config cmake
+          mpv_lib="$(brew --prefix mpv)/lib"
+          test -f "$mpv_lib/libmpv.dylib"
+          echo "LIBRARY_PATH=$mpv_lib${LIBRARY_PATH:+:$LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$mpv_lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
       - name: Cargo Format Check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - name: Cargo Clippy
