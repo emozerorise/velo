@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Publish a manifest only after both repaired bundles and their signatures exist.
+// Publish a manifest only after all installers and their signatures exist.
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -8,8 +8,12 @@ if (!/^\d+\.\d+\.\d+$/.test(version ?? '') || !directory || !output) {
   throw new Error('Usage: update-manifest.mjs <version> <asset-directory> <output> [notes-file]');
 }
 const platforms = {};
-for (const [platform, arch] of [['darwin-aarch64', 'aarch64'], ['darwin-x86_64', 'x64']]) {
-  const archive = `Velo_${version}_${arch}.app.tar.gz`;
+for (const [platform, suffix] of [
+  ['darwin-aarch64', 'aarch64.app.tar.gz'],
+  ['darwin-x86_64', 'x64.app.tar.gz'],
+  ['windows-x86_64', 'x64-setup.exe'],
+]) {
+  const archive = `Velo_${version}_${suffix}`;
   const path = join(directory, archive);
   if (!statSync(path).isFile() || statSync(path).size === 0) throw new Error(`Empty archive: ${archive}`);
   const signature = readFileSync(`${path}.sig`, 'utf8').trim();

@@ -1,5 +1,5 @@
 {
-  "plugins": { "updater": { "endpoints": [] } },
+  "plugins": { "updater": { "windows": { "installMode": "passive" } } },
   "bundle": {
     "createUpdaterArtifacts": false,
     "targets": ["nsis"],

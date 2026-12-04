@@ -58,8 +58,8 @@ Pushing the tag runs `.github/workflows/release.yml`: it creates a **draft**
 with notes from the `[<version>]` changelog section plus
 `.github/release-footer.md`. Both macOS builds repair and ad-hoc-sign their
 bundles, then upload a DMG and an updater `.app.tar.gz` with its `.sig`.
-Only after both builds succeed does the final job upload `latest.json` and
-publish the release. Around 11 minutes. Watch it with:
+Only after both macOS builds and the Windows build succeed does the final job upload `latest.json` and
+publish the release. Watch it with:
 
 ```bash
 gh run watch $(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')
@@ -99,10 +99,10 @@ git checkout main && git pull && git tag -d v<version> && git tag -a v<version> 
 - Builds are **not signed** — there is no Apple Developer account, and the
   release footer already explains the first-launch warning to users. Do not
   propose signing as a fix.
-- **Windows is manually updated.** Stable releases also build and smoke-test
-  a production NSIS installer before publishing Latest. Windows bundles its
-  runtimes through `setup-windows.ps1`; its updater endpoints and artifacts are
-  disabled. `latest.json` and signed updater archives remain macOS-only.
+- **Stable Windows uses the signed NSIS installer.** Smoke-test, sign and
+  verify the final installer before publishing its signature as
+  `windows-x86_64` alongside both macOS entries in `latest.json`.
+  Windows users through 0.10.0 must install an updater-enabled build once.
   Prereleases use the isolated Preview identity and never become Latest.
 - `workflow_dispatch` can retry an unfinished **draft** release. Published
   releases are immutable: use a new version rather than replacing an archive

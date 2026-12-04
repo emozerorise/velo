@@ -2105,3 +2105,16 @@ fail explicitly if their single final answer cannot fit, rather than silently
 changing the requested layout. Excerpt prompts aim for2000 tokens without
 truncating source or making another repair call. This bounds unnecessary
 output-limit splits while the existing4096-token excerpt cap remains.
+
+### Stable Windows in-app updates (2026-12-04)
+
+Stable Windows x64 now inherits the existing updater endpoint and public key.
+The release workflow signs the final smoke-tested NSIS installer and verifies
+its signature before adding `windows-x86_64` to the shared manifest. Both
+macOS archive entries and their signing steps stay unchanged. Preview has
+no updater endpoint and never publishes a manifest.
+
+Windows downloads first because starting NSIS exits Velo. The user chooses
+when to install and reopen. Save playback and recheck active work before
+handing off to NSIS. Windows installations through 0.10.0 need one manual
+upgrade to a build containing the updater.

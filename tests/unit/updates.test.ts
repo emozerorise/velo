@@ -12,7 +12,7 @@ const { check, relaunch, invoke } = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch }));
-vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.6.0' }));
+vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.6.0', getIdentifier: async () => 'com.velo.player' }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import { useUpdateStore } from '@/stores/updateStore';
@@ -53,24 +53,56 @@ describe('in-app updates', () => {
     vi.unstubAllEnvs();
   });
 
-  it('never schedules or invokes in-app updates on Windows, including manual requests', async () => {
+  it('offers Windows updates automatically and waits for consent before NSIS closes Velo', async () => {
     vi.stubEnv('TAURI_ENV_PLATFORM', 'windows');
+    const update = offer();
+    check.mockResolvedValue(update);
     const store = useUpdateStore();
     await store.start();
-    await vi.advanceTimersByTimeAsync(2 * 86400000);
-    await store.checkForUpdates(true);
-    expect(check).not.toHaveBeenCalled();
-    expect(invoke).not.toHaveBeenCalled();
-    expect(store.currentVersion).toBe('0.6.0');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(store.noticeVisible).toBe(true);
+    await store.downloadAndInstall();
+    expect(store.phase).toBe('downloaded');
+    expect(update.install).not.toHaveBeenCalled();
+    useTranscriptStore().isRunning = true;
+    await store.downloadAndInstall();
+    expect(update.install).not.toHaveBeenCalled();
+    useTranscriptStore().isRunning = false;
+    await store.downloadAndInstall();
+    expect(update.download).toHaveBeenCalledTimes(1);
+    expect(update.install).toHaveBeenCalledWith({ restartAfterInstall: true });
+    expect(relaunch).not.toHaveBeenCalled();
   });
 
-  it.each(['en', 'th'])('shows a manual Windows download instead of unsupported update controls (%s)', async language => {
+  it('saves playback before Windows exits and defers installation if work starts during the save', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'windows');
+    const update = offer();
+    check.mockResolvedValue(update);
+    const store = useUpdateStore();
+    await store.checkForUpdates(true);
+    await store.downloadAndInstall();
+    const player = usePlayerStore();
+    player.mediaInfo = {
+      path: 'meeting.mp3', file_name: 'meeting.mp3', duration: 300,
+      width: 0, height: 0, video_codec: null, audio_codec: 'mp3', fps: 0, hwdec_current: null,
+    };
+    player.duration = 300;
+    player.currentTime = 120;
+    invoke.mockImplementationOnce(async () => { useTranscriptStore().isRunning = true; });
+    await store.downloadAndInstall();
+    expect(invoke).toHaveBeenCalledWith('history_record', expect.objectContaining({
+      item: expect.objectContaining({ last_position: 120 }),
+    }));
+    expect(update.install).not.toHaveBeenCalled();
+    expect(store.phase).toBe('downloaded');
+  });
+
+  it.each(['en', 'th'])('shows Windows update controls (%s)', async language => {
     vi.stubEnv('TAURI_ENV_PLATFORM', 'windows');
     setLocale(language);
     const html = await renderToString(createSSRApp(UpdateSection));
-    expect(html).toContain('https://github.com/emozerorise/velo/releases/latest');
-    expect(html).toContain(language === 'th' ? 'ดาวน์โหลดรุ่นล่าสุด' : 'Download latest version');
-    expect(html).not.toContain('type="checkbox"');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain(language === 'th' ? 'เปิดใหม่' : 'reopen');
   });
 
   it('limits automatic checks to once per day across store instances', async () => {
@@ -191,11 +223,13 @@ describe('in-app updates', () => {
     expect(relaunch).not.toHaveBeenCalled();
   });
 
-  it('handles unknown download lengths and waits for an explicit restart', async () => {
-    check.mockResolvedValue(offer());
+  it('handles unknown download lengths and waits for an explicit macOS restart', async () => {
+    const update = offer();
+    check.mockResolvedValue(update);
     const store = useUpdateStore();
     await store.checkForUpdates(true);
     await store.downloadAndInstall();
+    expect(update.install).toHaveBeenCalledWith({ restartAfterInstall: false });
     expect(store.downloaded).toBe(200);
     expect(store.progress).toBe(-1);
     expect(store.phase).toBe('ready');

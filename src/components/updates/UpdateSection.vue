@@ -3,20 +3,7 @@
     <p class="text-fg/60">
       {{ t("updates.current", { version: updates.currentVersion || "—" }) }}
     </p>
-    <template v-if="updates.manualOnly">
-      <p class="text-sm leading-relaxed text-fg/70">
-        {{ t("updates.manualWindows") }}
-      </p>
-      <a
-        href="https://github.com/emozerorise/velo/releases/latest"
-        class="self-start rounded-lg border border-fg/20 px-3 py-2 hover:bg-fg/10"
-        @click.prevent="openReleasePage"
-        >{{ t("updates.downloadLatest") }}</a
-      >
-      <p v-if="downloadError" role="alert" class="text-xs text-red-400">
-        {{ downloadError }}
-      </p>
-    </template>
+    <p v-if="updates.preview">{{ t("updates.preview") }}</p>
     <template v-else>
       <label class="flex items-center gap-3">
         <input
@@ -28,7 +15,7 @@
         {{ t("updates.auto") }}
       </label>
       <p class="text-xs leading-relaxed text-fg/50">
-        {{ t("updates.autoHint") }}
+        {{ t(updates.installsOnExit ? "updates.windowsHint" : "updates.autoHint") }}
       </p>
       <button
         class="self-start rounded-lg border border-fg/20 px-3 py-2 hover:bg-fg/10 disabled:opacity-40"
@@ -87,7 +74,6 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { open } from "@tauri-apps/plugin-shell";
 import { useUpdateStore } from "@/stores/updateStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useI18n } from "@/composables/useI18n";
@@ -97,15 +83,6 @@ const settings = useSettingsStore();
 const { t } = useI18n();
 const checked = ref(false);
 const preferenceError = ref("");
-const downloadError = ref("");
-async function openReleasePage() {
-  downloadError.value = "";
-  try {
-    await open("https://github.com/emozerorise/velo/releases/latest");
-  } catch {
-    downloadError.value = t("updates.openDownloadFailed");
-  }
-}
 async function check() {
   if (!updates.currentVersion) return;
   await updates.checkForUpdates(true);

@@ -6,7 +6,12 @@
       :disabled="updates.workBusy"
       @click="updates.downloadAndInstall()"
     >
-      {{ t(updates.phase === 'downloaded' ? 'updates.install' : 'updates.download') }}
+      <template v-if="updates.installsOnExit">
+        {{ t(updates.phase === 'downloaded' ? 'updates.installAndRestart' : 'updates.downloadOnly') }}
+      </template>
+      <template v-else>
+        {{ t(updates.phase === 'downloaded' ? 'updates.install' : 'updates.download') }}
+      </template>
     </button>
     <button
       v-if="updates.phase === 'ready'"

@@ -104,7 +104,7 @@
       role="status"
       aria-live="polite"
     >
-      {{ t(updates.phase === 'restarting' ? 'updates.restarting' : 'updates.installing') }}
+      {{ t(updates.phase === 'restarting' || updates.installsOnExit ? 'updates.restarting' : 'updates.installing') }}
     </div>
   </div>
 </template>
