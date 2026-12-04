@@ -1,6 +1,8 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia, getActivePinia } from "pinia";
-import { nextTick, reactive, watch } from "vue";
+import TranscriptionDeviceStatus from "@/components/transcript/TranscriptionDeviceStatus.vue";
+import { createSSRApp, nextTick, reactive, watch } from "vue";
+import { renderToString } from "vue/server-renderer";
 import { mountView } from "./helpers/mountView";
 import TranscriptionDeviceSettings from "@/components/settings/TranscriptionDeviceSettings.vue";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -174,4 +176,16 @@ it("snapshots a queued reactive modal edit before settings watchers refresh the 
     general: { theme: "light" },
   });
   stop();
+});
+
+it("shows the initialized GPU name and clears it on CPU fallback", async () => {
+  const store = useTranscriptStore();
+  await store.initListeners();
+  const emit = handlers.get("velo://transcript-device")!;
+  emit({ payload: { path, device: "gpu", gpu_name: "NVIDIA GeForce RTX", fallback: null } });
+  const render = () => renderToString(createSSRApp(TranscriptionDeviceStatus).use(getActivePinia()!));
+  expect(await render()).toContain("NVIDIA GeForce RTX");
+  emit({ payload: { path, device: "cpu", fallback: "gpu_failed" } });
+  expect(await render()).not.toContain("NVIDIA GeForce RTX");
+  store.cleanupListeners();
 });

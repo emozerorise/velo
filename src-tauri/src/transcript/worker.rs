@@ -25,6 +25,9 @@ struct Request {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Frame {
+    Gpu {
+        name: String,
+    },
     Progress {
         value: f64,
     },
@@ -83,17 +86,19 @@ fn worker_main() -> Result<(String, Vec<TranscriptSegment>)> {
         samples.push(f32::from_le_bytes(bytes));
     }
     watch_parent(input);
-    if request.device == TranscriptionDevice::Gpu && !engine::gpu_available() {
+    if !cfg!(windows) && request.device == TranscriptionDevice::Gpu && !engine::gpu_available() {
         return Err(VeloError::GpuUnavailable);
     }
-    engine::transcribe_with_device(
+    engine::transcribe_chunked_with_device(
         Path::new(&request.model),
         &samples,
         &request.language,
         &request.prompt,
         &Arc::new(AtomicBool::new(false)),
         Arc::new(|value| send(&Frame::Progress { value })),
+        engine::CHUNK_SECONDS,
         request.device,
+        |name| send(&Frame::Gpu { name }),
     )
 }
 
@@ -132,6 +137,7 @@ pub fn transcribe(
     cancel: &Arc<AtomicBool>,
     on_progress: ProgressFn,
     device: TranscriptionDevice,
+    on_gpu: impl Fn(String),
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     let request = Request {
         model: model
@@ -150,7 +156,7 @@ pub fn transcribe(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    run_child(command, &request, samples, cancel, on_progress)
+    run_child(command, &request, samples, cancel, on_progress, on_gpu)
 }
 
 fn run_child(
@@ -159,6 +165,7 @@ fn run_child(
     samples: &[f32],
     cancel: &AtomicBool,
     on_progress: ProgressFn,
+    on_gpu: impl Fn(String),
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     if cancel.load(Ordering::Relaxed) {
         return Err(io_error("cancelled"));
@@ -221,6 +228,7 @@ fn run_child(
                     on_progress(value.clamp(0.0, 1.0))
                 }
                 Frame::Progress { .. } => {}
+                Frame::Gpu { name } => on_gpu(name),
                 Frame::Ready { language, segments } => result = Some(Ok((language, segments))),
                 Frame::Failed {
                     unavailable,
@@ -241,6 +249,7 @@ fn run_child(
             let _ = writer.join();
             for frame in receiver.try_iter() {
                 match frame {
+                    Frame::Gpu { name } => on_gpu(name),
                     Frame::Ready { language, segments } => result = Some(Ok((language, segments))),
                     Frame::Failed {
                         unavailable,
@@ -296,6 +305,9 @@ mod tests {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).unwrap();
         println!();
+        if mode == "named_gpu" {
+            send(&Frame::Gpu { name: "RTX".into() });
+        }
         match mode.as_str() {
             "missing" => send(&Frame::Failed {
                 unavailable: true,
@@ -348,6 +360,7 @@ mod tests {
                     &[],
                     &AtomicBool::new(false),
                     Arc::new(|_| {}),
+                    |_| {},
                 )
             },
             |status| events.borrow_mut().push(status),
@@ -362,6 +375,21 @@ mod tests {
             Some(engine::FallbackReason::GpuFailed)
         );
     }
+    #[test]
+    fn delivers_gpu_name_even_when_worker_exits_immediately() {
+        let names = RefCell::new(Vec::new());
+        run_child(
+            fixture("named_gpu"),
+            &request(),
+            &[],
+            &AtomicBool::new(false),
+            Arc::new(|_| {}),
+            |name| names.borrow_mut().push(name),
+        )
+        .unwrap();
+        assert_eq!(*names.borrow(), ["RTX"]);
+    }
+
     #[test]
     fn a_missing_device_from_the_worker_is_reported_as_cpu_fallback() {
         let events = RefCell::new(Vec::new());
@@ -380,6 +408,7 @@ mod tests {
                     &[],
                     &AtomicBool::new(false),
                     Arc::new(|_| {}),
+                    |_| {},
                 )
             },
             |status| events.borrow_mut().push(status),
@@ -397,7 +426,8 @@ mod tests {
             &request(),
             &[],
             &AtomicBool::new(false),
-            Arc::new(|_| {})
+            Arc::new(|_| {}),
+            |_| {},
         )
         .is_err());
     }
@@ -412,6 +442,7 @@ mod tests {
             &[],
             &cancel,
             Arc::new(move |_| flag.store(true, Ordering::Relaxed)),
+            |_| {},
         );
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(5));

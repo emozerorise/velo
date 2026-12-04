@@ -20,7 +20,9 @@ const label = computed(() => {
   if (store.execution?.fallback === "gpu_failed")
     return t("transcript.device.gpuFailed");
   return t("transcript.device.used", {
-    device: store.execution?.device.toUpperCase() ?? "",
+    device: store.execution?.device === "gpu" && store.execution.gpu_name
+      ? `GPU · ${store.execution.gpu_name}`
+      : store.execution?.device.toUpperCase() ?? "",
   });
 });
 </script>

@@ -24,7 +24,7 @@
       id="transcription-device-help"
       class="text-xs text-fg/50 leading-relaxed"
     >
-      {{ t("settings.transcriptionDeviceHelp") }}
+      {{ t(isWindows ? "settings.transcriptionDeviceHelpWindows" : "settings.transcriptionDeviceHelp") }}
     </p>
     <p
       v-if="failed"
@@ -41,6 +41,7 @@ import { ref } from "vue";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useI18n } from "@/composables/useI18n";
 import type { TranscriptionDevice } from "@/types/settings";
+const isWindows = import.meta.env.TAURI_ENV_PLATFORM === "windows";
 const store = useSettingsStore();
 const { t } = useI18n();
 const failed = ref(false);

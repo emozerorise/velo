@@ -16,6 +16,7 @@ export interface Transcript {
 
 export interface TranscriptExecution {
   device: 'gpu' | 'cpu';
+  gpu_name?: string | null;
   fallback: 'no_gpu' | 'gpu_failed' | null;
 }
 

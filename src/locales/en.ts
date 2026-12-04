@@ -5,6 +5,7 @@ export const en = {
   'settings.transcriptionDevice': 'File transcription processor',
   'settings.transcriptionDevice.auto': 'Automatic',
   'settings.transcriptionDeviceHelp': 'Automatic and GPU try an available GPU, then switch to CPU if it cannot be used. CPU runs without GPU acceleration. Applies to the next file transcription.',
+  'settings.transcriptionDeviceHelpWindows': 'On Windows, Automatic and GPU prefer a dedicated GPU with the most video memory. If GPU processing fails, Velo retries on CPU. Select CPU to disable GPU acceleration. Applies to the next file transcription.',
   'settings.transcriptionDeviceSaveError': 'Could not save the processor choice. Your previous setting is unchanged.',
   'transcript.device.noGpu': 'No supported GPU found. Using CPU for this transcription; it may take longer.',
   'transcript.device.gpuFailed': 'GPU transcription could not complete. Switched to CPU and restarted this transcription; it may take longer.',

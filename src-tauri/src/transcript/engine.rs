@@ -23,7 +23,7 @@ const SAMPLE_RATE: usize = 16_000;
 /// Thai meeting showed is where nearly all of the prompt's benefit comes from:
 /// without it, spoken English terms come back as Thai phonetic spellings
 /// almost as often as with no prompt at all.
-const CHUNK_SECONDS: usize = 300;
+pub(super) const CHUNK_SECONDS: usize = 300;
 
 /// Progress reporting has to be owned rather than borrowed: whisper-rs
 /// requires `'static` callbacks, since they are handed to C.
@@ -135,8 +135,9 @@ pub enum FallbackReason {
     GpuFailed,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ExecutionStatus {
+    pub gpu_name: Option<String>,
     pub device: TranscriptionDevice,
     pub fallback: Option<FallbackReason>,
 }
@@ -176,6 +177,13 @@ pub fn transcribe_with_fallback(
                 cancel,
                 on_progress.clone(),
                 selected,
+                |name| {
+                    on_device(ExecutionStatus {
+                        device: TranscriptionDevice::Gpu,
+                        gpu_name: Some(name),
+                        fallback: None,
+                    })
+                },
             )
         },
         |status| {
@@ -185,23 +193,66 @@ pub fn transcribe_with_fallback(
     )
 }
 
-pub fn gpu_available() -> bool {
+fn devices() -> impl Iterator<Item = (sys::ggml_backend_dev_type, sys::ggml_backend_dev_t)> {
     init_logging();
-    // The registry catches Vulkan loader/ICD initialization failures. The
-    // higher-level Vulkan list_devices also creates buffers and can throw
-    // across the FFI boundary on unsupported drivers, so do not use it here.
-    // SAFETY: registry handles are process-owned; indexes are bounded by count.
+    // Keep discovery inside the worker. Vulkan buffer creation can throw across FFI.
+    // SAFETY: registry handles are process-owned and indexes are bounded by count.
     unsafe {
         sys::ggml_backend_load_all();
-        (0..sys::ggml_backend_dev_count()).any(|index| {
+        (0..sys::ggml_backend_dev_count()).map(|index| {
             let device = sys::ggml_backend_dev_get(index);
-            matches!(
-                sys::ggml_backend_dev_type(device),
-                sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU
-                    | sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU
-            )
+            (sys::ggml_backend_dev_type(device), device)
         })
     }
+}
+
+fn is_gpu(kind: sys::ggml_backend_dev_type) -> bool {
+    matches!(
+        kind,
+        sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU
+            | sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU
+    )
+}
+
+pub fn gpu_available() -> bool {
+    devices().any(|(kind, _)| is_gpu(kind))
+}
+
+fn choose_gpu<D, N>(
+    devices: impl IntoIterator<Item = (sys::ggml_backend_dev_type, D)>,
+    details: impl Fn(D) -> (usize, N),
+) -> Option<(usize, N)> {
+    // Whisper numbers only GPU and IGPU entries, independently of Task Manager.
+    devices
+        .into_iter()
+        .filter(|(kind, _)| is_gpu(*kind))
+        .enumerate()
+        .map(|(index, (kind, device))| {
+            let (memory, name) = details(device);
+            let discrete = kind == sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU;
+            ((discrete, memory, std::cmp::Reverse(index)), (index, name))
+        })
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, gpu)| gpu)
+}
+
+fn preferred_gpu() -> Result<(i32, String)> {
+    let (index, name) = choose_gpu(devices(), |device| {
+        let (mut free, mut total) = (0, 0);
+        // SAFETY: ggml owns these registered devices and their description strings.
+        let name = unsafe {
+            sys::ggml_backend_dev_memory(device, &mut free, &mut total);
+            CStr::from_ptr(sys::ggml_backend_dev_description(device))
+                .to_string_lossy()
+                .into_owned()
+        };
+        (total, name)
+    })
+    .ok_or(VeloError::GpuUnavailable)?;
+    Ok((
+        i32::try_from(index).map_err(|_| VeloError::GpuUnavailable)?,
+        name,
+    ))
 }
 
 pub(super) fn run_with_fallback<T>(
@@ -213,6 +264,7 @@ pub(super) fn run_with_fallback<T>(
 ) -> Result<T> {
     if device == TranscriptionDevice::Cpu {
         notify(ExecutionStatus {
+            gpu_name: None,
             device: TranscriptionDevice::Cpu,
             fallback: None,
         });
@@ -220,12 +272,14 @@ pub(super) fn run_with_fallback<T>(
     }
     if !available() {
         notify(ExecutionStatus {
+            gpu_name: None,
             device: TranscriptionDevice::Cpu,
             fallback: Some(FallbackReason::NoGpu),
         });
         return attempt(TranscriptionDevice::Cpu);
     }
     notify(ExecutionStatus {
+        gpu_name: None,
         device: TranscriptionDevice::Gpu,
         fallback: None,
     });
@@ -235,6 +289,7 @@ pub(super) fn run_with_fallback<T>(
         Err(error) => {
             tracing::warn!(%error, "GPU transcription failed; retrying once on CPU");
             notify(ExecutionStatus {
+                gpu_name: None,
                 device: TranscriptionDevice::Cpu,
                 fallback: Some(if matches!(error, VeloError::GpuUnavailable) {
                     FallbackReason::NoGpu
@@ -268,6 +323,7 @@ pub fn transcribe_with_device(
         on_progress,
         CHUNK_SECONDS,
         device,
+        |_| {},
     )
 }
 /// The body of [`transcribe`], with the chunk length exposed: it is what
@@ -292,11 +348,12 @@ pub fn transcribe_chunked(
         on_progress,
         chunk_seconds,
         TranscriptionDevice::Auto,
+        |_| {},
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn transcribe_chunked_with_device(
+pub(super) fn transcribe_chunked_with_device(
     model: &Path,
     samples: &[f32],
     language: &str,
@@ -305,6 +362,7 @@ fn transcribe_chunked_with_device(
     on_progress: ProgressFn,
     chunk_seconds: usize,
     device: TranscriptionDevice,
+    on_gpu: impl FnOnce(String),
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     if samples.is_empty() {
         return Err(VeloError::Player("There is no audio to transcribe".into()));
@@ -319,6 +377,14 @@ fn transcribe_chunked_with_device(
     if matches!(device, TranscriptionDevice::Cpu) {
         context_params.use_gpu(false);
     }
+    // File Auto has already resolved to Gpu here. Dictation uses Auto directly.
+    let gpu_name = if cfg!(windows) && device == TranscriptionDevice::Gpu {
+        let (index, name) = preferred_gpu()?;
+        context_params.gpu_device(index);
+        Some(name)
+    } else {
+        None
+    };
     let ctx = WhisperContext::new_with_params(
         model
             .to_str()
@@ -334,6 +400,11 @@ fn transcribe_chunked_with_device(
         return Err(VeloError::Player(
             "Whisper could not initialize its GPU backend".into(),
         ));
+    }
+
+    if let Some(name) = gpu_name {
+        tracing::info!(gpu = %name, "Whisper initialized transcription GPU");
+        on_gpu(name);
     }
 
     let threads = std::thread::available_parallelism()
@@ -589,6 +660,39 @@ mod fallback_tests {
         assert_eq!(
             *attempts.borrow(),
             vec![TranscriptionDevice::Gpu, TranscriptionDevice::Cpu]
+        );
+    }
+}
+
+#[cfg(test)]
+mod gpu_selection_tests {
+    use super::*;
+    const CPU: sys::ggml_backend_dev_type = sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_CPU;
+    const GPU: sys::ggml_backend_dev_type = sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU;
+    const IGPU: sys::ggml_backend_dev_type =
+        sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU;
+
+    #[test]
+    fn prefers_discrete_even_with_less_memory_and_counts_only_gpus() {
+        let devices = [(CPU, (0, "CPU")), (IGPU, (32, "Intel")), (GPU, (8, "RTX"))];
+        assert_eq!(choose_gpu(devices, |d| d), Some((1, "RTX")));
+    }
+
+    #[test]
+    fn prefers_more_vram_then_first_in_registry() {
+        let devices = [(GPU, (4, "A")), (GPU, (16, "B")), (GPU, (16, "C"))];
+        assert_eq!(choose_gpu(devices, |d| d), Some((1, "B")));
+    }
+
+    #[test]
+    fn accepts_integrated_only_and_skips_cpu() {
+        assert_eq!(
+            choose_gpu([(IGPU, (0, "Intel"))], |d| d),
+            Some((0, "Intel"))
+        );
+        assert_eq!(
+            choose_gpu([(CPU, ())], |_| -> (usize, &str) { panic!() }),
+            None
         );
     }
 }

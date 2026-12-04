@@ -138,7 +138,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
 
     const u6 = await listen<TranscriptDeviceEvent>('velo://transcript-device', (event) => {
       if (event.payload.path !== currentPath()) return;
-      execution.value = { device: event.payload.device, fallback: event.payload.fallback };
+      execution.value = { device: event.payload.device, gpu_name: event.payload.gpu_name, fallback: event.payload.fallback };
       if (event.payload.fallback) {
         useToast().showToast(translate(event.payload.fallback === 'no_gpu'
           ? 'transcript.device.noGpu' : 'transcript.device.gpuFailed'), 6000, 'transcript-device');
