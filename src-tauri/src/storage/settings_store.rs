@@ -130,7 +130,7 @@ impl Default for SummarySettings {
     fn default() -> Self {
         Self {
             format: SummaryFormat::Meeting,
-            meeting_detail: MeetingDetail::Standard,
+            meeting_detail: MeetingDetail::Detailed,
             provider: "ollama".into(),
             base_url: "http://localhost:11434".into(),
             model: "qwen3:30b-instruct".into(),
@@ -338,8 +338,12 @@ mod tests {
 
     #[test]
     fn meeting_detail_round_trips_and_legacy_values_do_not_reset_other_settings() {
+        let fresh = AppSettings::default().summary;
+        assert_eq!(fresh.format, SummaryFormat::Meeting);
+        assert_eq!(fresh.meeting_detail, MeetingDetail::Detailed);
         for (detail, expected) in [
             (None, "standard"),
+            (Some("standard"), "standard"),
             (Some("future"), "standard"),
             (Some("detailed"), "detailed"),
         ] {

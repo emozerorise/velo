@@ -7,8 +7,8 @@
   </div>
   <div v-if="showTimestamps && citations.length" class="flex flex-wrap gap-1.5 mt-2 select-none">
     <button
-      v-for="(part, index) in citations"
-      :key="index"
+      v-for="part in visibleCitations"
+      :key="part.seconds"
       class="inline-flex items-center gap-1 rounded-md border border-accent/15 bg-accent/[0.07] px-2 py-0.5 font-mono text-[11px] leading-5 text-accent hover:bg-accent/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent transition-colors"
       :title="t('summary.jump', { time: part.label })"
       :aria-label="t('summary.jump', { time: part.label })"
@@ -17,12 +17,21 @@
       <Play class="w-2.5 h-2.5" aria-hidden="true" />
       {{ part.label }}
     </button>
+    <button
+      v-if="extraCount > 0"
+      class="rounded-md px-2 py-0.5 text-xs text-accent hover:bg-accent/15 focus-visible:outline focus-visible:outline-accent"
+      :aria-expanded="expanded"
+      :aria-label="expanded ? t('summary.fewerTimes') : t('summary.moreTimes', { count: extraCount })"
+      @click="expanded = !expanded"
+    >
+      {{ expanded ? t('summary.fewerTimes') : `+${extraCount}` }}
+    </button>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { InlinePart } from '@/utils/summaryMarkdown';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Play } from '@lucide/vue';
 import { useI18n } from '@/composables/useI18n';
 
@@ -30,7 +39,16 @@ const props = withDefaults(defineProps<{ parts: InlinePart[]; showTimestamps?: b
   showTimestamps: false,
 });
 const prose = computed(() => props.parts.filter((part) => part.type !== 'stamp'));
-const citations = computed(() => props.parts.filter((part) => part.type === 'stamp'));
+const expanded = ref(false);
+const previewCount = 1;
+const citations = computed(() => {
+  const stamps = props.parts.filter((part) => part.type === 'stamp');
+  return [...new Map(stamps.map((stamp) => [stamp.seconds, stamp])).values()];
+});
+const extraCount = computed(() => citations.value.length - previewCount);
+const visibleCitations = computed(() =>
+  expanded.value ? citations.value : citations.value.slice(0, previewCount),
+);
 const emit = defineEmits<{ (e: 'seek', seconds: number): void }>();
 
 const { t } = useI18n();

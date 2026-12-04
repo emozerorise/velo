@@ -1,3 +1,4 @@
+import { stageClock, type Estimate } from '@/utils/stageTiming';
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { listen } from '@tauri-apps/api/event';
@@ -101,11 +102,18 @@ export const useSummaryStore = defineStore('summary', () => {
     return -1;
   });
 
+  // A part count measures only the current pass. The gateway may split it again.
+  const measuredProgress = computed(() => stage.value === 'writing_parts' && mapTotal.value > 0
+    ? mapped.value / mapTotal.value : progress.value);
+  const clock = stageClock();
+  const estimate = ref<Estimate | null>(null);
+
   function currentPath(): string | null {
     return player.mediaInfo?.path ?? null;
   }
 
   function resetJob() {
+    estimate.value = clock.sample('', -1);
     stage.value = null;
     chained.value = false;
     cancelling.value = false;
@@ -123,6 +131,7 @@ export const useSummaryStore = defineStore('summary', () => {
         stage.value = event.payload.stage;
         mapped.value = event.payload.done;
         mapTotal.value = event.payload.total;
+        estimate.value = clock.sample(event.payload.stage + '/' + mapTotal.value, measuredProgress.value);
       },
     );
 
@@ -235,7 +244,11 @@ export const useSummaryStore = defineStore('summary', () => {
     error.value = null;
 
     const path = currentPath();
-    if (!path) return;
+    if (!path) {
+      // Completion events for a closed file are ignored by the path guard.
+      resetJob();
+      return;
+    }
 
     try {
       const cached = await summaryService.get(path);
@@ -255,6 +268,7 @@ export const useSummaryStore = defineStore('summary', () => {
     cancelling.value = false;
     mapped.value = 0;
     mapTotal.value = 0;
+    estimate.value = clock.sample('', -1);
     stage.value = 'mapping';
 
     try {
@@ -366,6 +380,8 @@ export const useSummaryStore = defineStore('summary', () => {
     isStale,
     step,
     progress,
+    measuredProgress,
+    estimate,
     initListeners,
     cleanupListeners,
     refreshStatus,

@@ -1,3 +1,4 @@
+import { stageClock, type Estimate } from '@/utils/stageTiming';
 import { useToast } from '@/composables/useToast';
 import { translate } from '@/composables/useI18n';
 import { defineStore } from 'pinia';
@@ -9,6 +10,7 @@ import { usePlaylistStore } from './playlistStore';
 import { useSettingsStore } from './settingsStore';
 import { useWorkspaceStore } from './workspaceStore';
 import type {
+  CloudSource,
   ModelProgress,
   TranscriptExecution,
   TranscriptDeviceEvent,
@@ -62,6 +64,13 @@ export const useTranscriptStore = defineStore('transcript', () => {
   const isRunning = ref(false);
   const stage = ref<TranscriptStage | null>(null);
   const progress = ref(-1);
+  const cloud = ref<CloudSource | null>(null);
+  const clock = stageClock();
+  const estimate = ref<Estimate | null>(null);
+  function clearTiming() {
+    cloud.value = null;
+    estimate.value = clock.sample('', -1);
+  }
   const error = ref<string | null>(null);
 
   // The speech model is downloaded on first use rather than shipped, so the
@@ -109,6 +118,8 @@ export const useTranscriptStore = defineStore('transcript', () => {
       isRunning.value = true;
       stage.value = event.payload.stage;
       progress.value = event.payload.progress;
+      cloud.value = stage.value === 'extracting' ? event.payload.cloud ?? null : null;
+      estimate.value = clock.sample(stage.value, progress.value);
     });
 
     const u2 = await listen<Transcript>('velo://transcript-ready', (event) => {
@@ -210,6 +221,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
     isRunning.value = false;
     stage.value = null;
     progress.value = -1;
+    clearTiming();
   }
 
   /// Called when the player swaps files: drop the old transcript and pick up
@@ -217,6 +229,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   async function loadForCurrentMedia() {
     const generation = ++loadGeneration;
     transcript.value = null;
+    clearTiming();
     execution.value = null;
     error.value = null;
 
@@ -240,6 +253,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
     isRunning.value = true;
     stage.value = 'extracting';
     progress.value = -1;
+    clearTiming();
     void settings.saveSettings(settings.settings);
 
     try {
@@ -312,6 +326,8 @@ export const useTranscriptStore = defineStore('transcript', () => {
     prompt,
     isRunning,
     execution,
+    cloud,
+    estimate,
     stage,
     progress,
     error,

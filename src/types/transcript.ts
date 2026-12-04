@@ -26,7 +26,13 @@ export interface TranscriptDeviceEvent extends TranscriptExecution {
 
 export type TranscriptStage = 'extracting' | 'transcribing';
 
+export interface CloudSource {
+  provider: string | null;
+  partial: boolean;
+}
+
 export interface TranscriptProgress {
+  cloud?: CloudSource | null;
   path: string;
   stage: TranscriptStage;
   /** 0..1, or -1 while the stage cannot report a fraction. */

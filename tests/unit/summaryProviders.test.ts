@@ -20,12 +20,23 @@ describe('summary provider presets', () => {
     expect(gateway).toMatchObject({
       provider: 'igenco',
       base_url: 'https://llm-gateway.igenco.dev/v1',
-      model: 'gpt-6-luna',
+      model: 'gpt-6.1-terra',
+      context_tokens: 65_536,
     });
     expect(selectSummaryProvider(gateway, 'custom')).toMatchObject({ base_url: '', model: '' });
     expect(selectSummaryProvider(gateway, 'openai').model).toBe('');
     const existing = { ...gateway, provider: 'openai', model: 'selected-model' };
     expect(selectSummaryProvider(existing, 'igenco').model).toBe('selected-model');
+  });
+
+  it('applies the larger context only when switching to IGENCO', () => {
+    const current = useSettingsStore().settings.summary;
+    const gateway = selectSummaryProvider(current, 'igenco');
+    const adjusted = { ...gateway, context_tokens: 16_384 };
+    expect(selectSummaryProvider(adjusted, 'igenco')).toEqual(adjusted);
+    for (const provider of ['ollama', 'openai', 'deepseek', 'custom']) {
+      expect(selectSummaryProvider(gateway, provider).context_tokens).toBe(current.context_tokens);
+    }
   });
 
   it('starts Custom with an empty address and model, preserving summary preferences', () => {
@@ -64,7 +75,7 @@ describe('summary provider presets', () => {
     const selected = selectSummaryProvider(current, 'deepseek');
     expect(selected).toEqual({
       format: 'custom',
-      meeting_detail: 'standard',
+      meeting_detail: 'detailed',
       provider: 'deepseek',
       base_url: 'https://api.deepseek.com',
       model: 'deepseek-flash',

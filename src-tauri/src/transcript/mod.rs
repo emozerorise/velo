@@ -2,6 +2,7 @@
 //! and cache the timestamped result next to the rest of Velo's state.
 
 pub mod audio;
+mod cloud;
 pub mod engine;
 pub mod model;
 pub mod store;
@@ -270,26 +271,29 @@ fn run_job(
     let emit = {
         let app = app.clone();
         let path = media_path.to_string();
-        move |stage: &str, progress: f64| {
+        move |stage: &str, progress: f64, cloud| {
             let _ = app.emit(
                 "velo://transcript-progress",
                 TranscriptProgress {
                     path: path.clone(),
                     stage: stage.to_string(),
                     progress,
+                    cloud,
                 },
             );
         }
     };
 
-    emit("extracting", -1.0);
-    audio::extract(media_path, wav, cancel, &|p| emit("extracting", p))?;
+    let source = std::cell::RefCell::new(cloud::monitor(media_path));
+    let extracting = |p| emit("extracting", p, source.borrow_mut()());
+    extracting(-1.0);
+    audio::extract(media_path, wav, cancel, &extracting)?;
     let samples = audio::read_samples(wav)?;
 
-    emit("transcribing", -1.0);
+    emit("transcribing", -1.0, None);
     let transcribe_progress: engine::ProgressFn = {
         let emit = emit.clone();
-        Arc::new(move |p| emit("transcribing", p))
+        Arc::new(move |p| emit("transcribing", p, None))
     };
     let (detected, segments) = engine::transcribe_with_fallback(
         model,

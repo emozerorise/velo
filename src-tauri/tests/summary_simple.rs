@@ -503,8 +503,12 @@ async fn builtin_oversized_notes_are_assembled_locally_without_reduction_or_lost
         )
         .await
         .unwrap();
-        assert!(result.markdown.starts_with("## "));
-        assert!(result.markdown.contains("### Part 1"));
+        if format == SummaryFormat::Meeting {
+            assert!(result.markdown.starts_with("## Part 1"));
+        } else {
+            assert!(result.markdown.starts_with("## Key points"));
+            assert!(result.markdown.contains("### Part 1"));
+        }
         let calls = model.requests.lock().unwrap();
         assert_eq!(
             result.markdown.matches("Distinct detail").count(),
@@ -540,7 +544,7 @@ async fn builtin_truncated_combination_keeps_complete_excerpts_without_retrying(
     )
     .await
     .unwrap();
-    assert!(result.markdown.contains("### Part 1"));
+    assert!(result.markdown.starts_with("## Part 1"));
     assert!(!result.markdown.contains("UNFINISHED RESPONSE"));
     assert_eq!(
         model

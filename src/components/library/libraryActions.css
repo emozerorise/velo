@@ -1,0 +1,39 @@
+.library-actions {
+  @apply mx-1.5 mb-1.5 rounded-xl border border-fg/10 bg-surface p-1.5 text-sm text-fg shadow-sm;
+}
+:where(.library-actions) button {
+  @apply flex w-full min-h-10 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-50;
+}
+:where(.library-actions) button svg {
+  @apply size-[18px] shrink-0 text-fg/65;
+  stroke-width: 1.75;
+}
+:where(.library-actions) button[aria-pressed="true"] {
+  @apply bg-accent/10;
+}
+:where(.library-actions) button[aria-pressed="true"],
+:where(.library-actions) button[aria-pressed="true"] svg,
+.new-project,
+.new-project svg {
+  @apply text-accent;
+}
+.divider {
+  @apply mx-2 my-1 border-t border-fg/10;
+}
+.remove,
+.remove svg {
+  @apply text-danger;
+}
+.remove:hover {
+  @apply bg-danger/10;
+}
+.cancel,
+.confirm {
+  @apply w-auto flex-auto justify-center px-2 text-xs font-medium;
+}
+.cancel {
+  @apply border border-fg/15;
+}
+.confirm {
+  @apply bg-red-700 text-white hover:bg-red-800;
+}

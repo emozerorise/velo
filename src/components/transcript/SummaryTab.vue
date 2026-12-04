@@ -56,10 +56,24 @@
         v-else-if="store.isRunning"
         class="flex-1 flex flex-col min-h-0"
       >
+        <AudioJobProgress
+          v-if="store.chained"
+          include-summary
+          :stage="store.stage"
+          :format-label="t(`summary.format.${settings.settings.summary.format ?? 'meeting'}`)"
+          :summary-label="stageLabel"
+          :summary-progress="store.measuredProgress"
+          :estimate="store.estimate"
+          :keep-previous="store.hasSummary"
+          @cancel="store.cancel()"
+        />
         <SummaryProgress
+          v-else
+          :estimate="store.estimate"
+          :keep-previous="store.hasSummary"
           :label="stageLabel"
           :stage="store.stage"
-          :progress="store.progress"
+          :progress="store.measuredProgress"
           :streamed="store.streamed"
           :format-label="t(`summary.format.${settings.settings.summary.format ?? 'meeting'}`)"
           @cancel="store.cancel()"
@@ -98,11 +112,7 @@
           </div>
           <div class="flex flex-wrap gap-2 summary-actions">
             <button
-              @click="
-                copy(
-                  summaryForCopy(store.summary?.markdown ?? '', showTimestamps),
-                )
-              "
+              @click="copy(displayMarkdown)"
             >
               <Check v-if="copied" class="w-3.5 h-3.5 text-success" />
               <Copy v-else class="w-3.5 h-3.5" />
@@ -269,81 +279,118 @@
         </div>
       </template>
 
-      <!-- Nothing yet: the one-click run lives here -->
-      <div
-        v-else
-        class="summary-empty flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center p-8 gap-4"
-      >
-        <Sparkles class="w-8 h-8 text-fg/25" />
-        <p class="text-xs text-fg/45 max-w-[15rem]">
-          {{
-            transcripts.hasTranscript
-              ? t('summary.empty')
-              : t('summary.emptyChained')
-          }}
-        </p>
-        <button
-          class="text-xs text-accent hover:underline"
-          @click="promptOpen = true"
-        >
-          {{ t('summary.editPrompt') }}
-          ·
-          {{
-            t(`summary.format.${settings.settings.summary.format ?? 'meeting'}`)
-          }}
-        </button>
+      <div v-else class="summary-empty">
+        <div class="setup-card">
+          <div class="setup-heading">
+            <span class="setup-icon" aria-hidden="true"><AudioLines /></span>
+            <div>
+              <h2>{{ t(transcripts.hasTranscript ? 'summary.runSummaryOnly' : 'summary.prepare') }}</h2>
+              <p>{{ t(transcripts.hasTranscript ? 'summary.empty' : 'summary.chooseAction') }}</p>
+            </div>
+          </div>
 
-        <button
-          class="w-full h-9 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-white text-[13px] font-semibold transition-all"
-          :disabled="chat.isRunning"
-          @click="!chat.isRunning && store.transcribeAndSummarise()"
-        >
-          {{
-            transcripts.hasTranscript
-              ? t('summary.runSummaryOnly')
-              : t('summary.run')
-          }}
-        </button>
+          <div v-if="!transcripts.hasTranscript" class="setup-modes" role="group" :aria-label="t('summary.chooseAction')">
+            <button type="button" data-testid="mode-summary" :aria-pressed="!transcriptOnly" @click="transcriptOnly = false">
+              <Sparkles aria-hidden="true" />{{ t('summary.run') }}
+            </button>
+            <button type="button" data-testid="mode-transcript" :aria-pressed="transcriptOnly" @click="transcriptOnly = true">
+              {{ t('summary.transcriptOnly') }}
+            </button>
+          </div>
 
-        <button
-          v-if="!transcripts.hasTranscript"
-          class="text-[11px] text-fg/45 hover:text-fg/80 transition-colors"
-          @click="transcribeOnly"
-        >
-          {{ t('summary.transcriptOnly') }}
-        </button>
+          <div v-if="withSummary" class="setup-options">
+            <button
+              type="button" data-testid="choose-summary-format" aria-haspopup="dialog"
+              :title="t('summary.editPrompt')" @click="promptOpen = true">
+              <SlidersHorizontal aria-hidden="true" />
+              <span>{{ t('summary.formatLabel') }}</span>
+              <span class="setup-value">{{ t(`summary.format.${settings.settings.summary.format ?? 'meeting'}`) }}</span>
+              <ChevronRight aria-hidden="true" />
+            </button>
+            <button
+              ref="modelTrigger"
+              type="button" data-testid="choose-summary-model"
+              :aria-expanded="modelsOpen"
+              :disabled="settings.summaryOptionsSaving"
+              @keydown.esc="closeModels"
+              @click="modelsOpen ? closeModels() : loadModels()">
+              <Cpu aria-hidden="true" />
+              <span>{{ t('summary.model') }}</span>
+              <span class="setup-value truncate">{{ settings.settings.summary.model || '—' }}</span>
+              <ChevronDown aria-hidden="true" :class="{ 'rotate-180': modelsOpen }" />
+            </button>
+          </div>
+          <div
+            v-if="withSummary && modelsOpen"
+            class="mt-2 rounded-xl border border-fg/15 p-2 text-base"
+            role="group" :aria-label="t('summary.model')" @keydown.esc.stop="closeModels">
+            <p v-if="loadingModels" role="status" class="p-3">{{ t('summary.loadingModels') }}</p>
+            <template v-else>
+              <p v-if="modelError" role="alert" data-testid="model-error" class="p-3 text-danger">{{ modelError }}</p>
+              <button v-if="!models.length" class="px-3 py-2 text-accent" @click="loadModels">
+                {{ t('library.retry') }}
+              </button>
+              <template v-else>
+                <p class="px-3 py-2 text-sm text-fg/70">{{ t('summary.modelDefault') }}</p>
+                <div class="max-h-56 overflow-y-auto">
+                  <button
+                    v-for="name in models" :key="name" type="button"
+                    :data-testid="'model-' + name"
+                    :aria-pressed="name === settings.settings.summary.model"
+                    :disabled="settings.summaryOptionsSaving"
+                    class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-accent/5 aria-pressed:bg-accent/10 aria-pressed:text-accent"
+                    @click="chooseModel(name)">
+                    <span class="break-all">{{ name }}</span>
+                    <CircleCheck v-if="name === settings.settings.summary.model" class="size-5 shrink-0" aria-hidden="true" />
+                  </button>
+                </div>
+              </template>
+            </template>
+          </div>
 
-        <p
-          class="text-[10.5px] leading-relaxed"
-          :class="store.status?.remote ? 'text-amber-500/80' : 'text-fg/30'"
-        >
-          {{
-            store.status?.remote
-              ? t('summary.remoteNote', { host: providerHost })
-              : t('summary.localNote')
-          }}
-        </p>
-
-        <div
-          v-if="store.error"
-          class="w-full text-[11px] text-danger/90 break-words"
-        >
-          <p>{{ displayError }}</p>
-          <p v-if="errorHint" class="mt-1 text-fg/45">{{ errorHint }}</p>
+          <p class="setup-privacy" aria-live="polite">
+            <ShieldCheck aria-hidden="true" />
+            <span v-if="!withSummary">{{ t('summary.transcriptDescription') }}</span>
+            <span v-else-if="remote">
+              {{ t(transcripts.hasTranscript ? 'summary.remoteExisting' : 'summary.remoteChained') }}
+              <bdi class="block">{{ providerHost }}</bdi>
+            </span>
+            <span v-else>{{ t('summary.localNote') }}</span>
+          </p>
           <button
-            v-if="store.apiKeyRejected"
-            class="mt-1.5 text-accent hover:underline"
-            @click="settings.openSettings('ai')"
-          >
-            {{ t('summary.fixApiKey') }}
+            v-if="withSummary" type="button" class="setup-start" data-testid="start-summary"
+            :disabled="settings.summaryOptionsSaving || chat.isRunning || transcripts.isRunning"
+            @click="!chat.isRunning && store.transcribeAndSummarise()">
+            {{ t(transcripts.hasTranscript ? 'summary.startSummary' : 'summary.startBoth') }}
+            <ArrowRight aria-hidden="true" />
+          </button>
+          <button
+            v-else type="button" class="setup-start" data-testid="start-transcript"
+            :disabled="transcripts.isRunning" @click="transcribeOnly">
+            {{ t('summary.startTranscript') }} <ArrowRight aria-hidden="true" />
           </button>
 
-          <!-- Whatever arrived before it failed is still worth reading. -->
           <div
-            v-if="store.streamed"
-            class="mt-2 max-h-40 overflow-y-auto text-left text-fg/55 whitespace-pre-wrap"
+            v-if="store.error"
+            role="alert" class="mt-4 text-sm text-danger break-words"
           >
-            {{ store.streamed }}
+            <p>{{ displayError }}</p>
+            <p v-if="errorHint" class="mt-1 text-fg/45">{{ errorHint }}</p>
+            <button
+              v-if="store.apiKeyRejected"
+              class="mt-1.5 text-accent hover:underline"
+              @click="settings.openSettings('ai')"
+            >
+              {{ t('summary.fixApiKey') }}
+            </button>
+
+            <!-- Whatever arrived before it failed is still worth reading. -->
+            <div
+              v-if="store.streamed"
+              class="mt-2 max-h-40 overflow-y-auto text-left text-fg/55 whitespace-pre-wrap"
+            >
+              {{ store.streamed }}
+            </div>
           </div>
         </div>
       </div>
@@ -360,6 +407,12 @@ import {
   Check,
   Copy,
   FileAudio,
+  Cpu,
+  ArrowRight,
+  AudioLines,
+  SlidersHorizontal,
+  ChevronRight,
+  ShieldCheck,
   RefreshCw,
   Sparkles,
   Maximize2,
@@ -367,14 +420,15 @@ import {
   List,
   ChevronDown,
   CircleCheck,
-  ListTodo,
   CircleHelp,
   AlignLeft,
   Clock,
   Pencil,
 } from '@lucide/vue';
+import { summaryService } from '@/services/summaryService';
 import SummarySectionBody from './SummarySectionBody.vue';
 import SummaryPromptEditor from './SummaryPromptEditor.vue';
+import AudioJobProgress from './AudioJobProgress.vue';
 import SummaryProgress from './SummaryProgress.vue';
 import { useSummaryStore } from '@/stores/summaryStore';
 import { useTranscriptStore } from '@/stores/transcriptStore';
@@ -386,7 +440,7 @@ import {
   summaryForCopy,
   type SummarySection,
 } from '@/utils/summaryMarkdown';
-import { providerHost as hostFor } from '@/utils/providerLocation';
+import { providerHost as hostFor, providerIsRemote } from '@/utils/providerLocation';
 
 defineProps<{ expanded?: boolean; reading?: boolean }>();
 const emit = defineEmits<{
@@ -411,6 +465,55 @@ const PULL_COMMAND = 'ollama pull qwen3:30b-instruct';
 
 const copied = ref(false);
 const promptOpen = ref(false);
+const transcriptOnly = ref(false);
+const withSummary = computed(() => transcripts.hasTranscript || !transcriptOnly.value);
+watch(() => player.mediaInfo?.path, () => { transcriptOnly.value = false; });
+const modelTrigger = ref<HTMLButtonElement | null>(null);
+const modelsOpen = ref(false);
+const models = ref<string[]>([]);
+const loadingModels = ref(false);
+const modelError = ref('');
+let modelRequest = 0;
+watch([
+  () => player.mediaInfo?.path, withSummary, () => settings.settings.summary.provider,
+  () => settings.settings.summary.base_url, () => store.credentialRevision, () => store.isRunning,
+], () => {
+  modelRequest++;
+  modelsOpen.value = false;
+});
+function closeModels() {
+  modelRequest++;
+  modelsOpen.value = false;
+  void nextTick(() => modelTrigger.value?.focus());
+}
+async function loadModels() {
+  const request = ++modelRequest;
+  modelsOpen.value = true;
+  loadingModels.value = true;
+  modelError.value = '';
+  models.value = [];
+  try {
+    const names = await summaryService.probe();
+    if (request !== modelRequest) return;
+    models.value = [...new Set(names.map(name => name.trim()).filter(Boolean))];
+    if (!models.value.length) modelError.value = t('summary.noModels');
+  } catch {
+    if (request === modelRequest) modelError.value = t('summary.modelsFailed');
+  } finally {
+    if (request === modelRequest) loadingModels.value = false;
+  }
+}
+async function chooseModel(model: string) {
+  if (settings.summaryOptionsSaving) return;
+  if (model === settings.settings.summary.model) return closeModels();
+  modelError.value = '';
+  if (!await settings.saveSummaryOptions({ model })) {
+    modelError.value = t('summary.optionsSaveError');
+    return;
+  }
+  closeModels();
+  await store.refreshStatus();
+}
 const optionsError = ref('');
 const showTimestamps = computed(
   () => settings.settings.general.show_summary_timestamps === true,
@@ -453,29 +556,30 @@ const displayError = computed(() => {
 });
 const savedFormat = computed(() => store.summary?.format ?? 'meeting');
 const savedDetail = computed(() => store.summary?.meeting_detail ?? 'standard');
+const displayMarkdown = computed(() => summaryForCopy(
+  store.summary?.markdown ?? '', showTimestamps.value,
+));
 const sections = computed(() =>
   groupSummarySections(
-    summaryForCopy(store.summary?.markdown ?? '', showTimestamps.value), savedFormat.value,
+    displayMarkdown.value,
     transcripts.transcript?.path === store.summary?.path
       ? transcripts.transcript?.segments ?? [] : [],
-    savedDetail.value,
   ),
 );
 function sectionIcon(kind: SummarySection['kind']) {
   return {
     overview: AlignLeft,
     decisions: CircleCheck,
-    actions: ListTodo,
+    actions: List,
     topics: List,
     questions: CircleHelp,
     other: AlignLeft,
   }[kind];
 }
 
-const providerHost = computed(() => {
-  const url = store.status?.base_url ?? '';
-  return hostFor(url);
-});
+const destination = computed(() => store.status?.base_url ?? settings.settings.summary.base_url);
+const providerHost = computed(() => hostFor(destination.value));
+const remote = computed(() => store.status?.remote ?? providerIsRemote(destination.value));
 
 const stageLabel = computed(() => {
   const total = Math.max(1, store.mapTotal);
@@ -598,8 +702,82 @@ function transcribeOnly() {
 .summary-reading details > div {
   padding: 0 0 12px;
 }
-.summary-empty > button {
-  max-width: 360px;
+.summary-empty {
+  container-type: inline-size;
+  display: flex;
+  flex: 1 0 auto;
+  padding: 32px clamp(16px, 4vw, 56px) clamp(32px, 10vh, 108px);
+}
+.setup-card {
+  @apply w-full max-w-[824px] rounded-3xl border border-fg/15 bg-surface text-fg;
+  margin: auto;
+  padding: clamp(22px, 4cqw, 32px);
+  box-shadow: 0 6px 24px rgb(15 23 42 / 0.07);
+  overflow-wrap: anywhere;
+  font-size: clamp(17px, 2.4cqw, 23px);
+}
+.setup-heading {
+  @apply mb-8 flex items-center gap-7;
+}
+.setup-icon {
+  @apply grid size-[84px] shrink-0 place-items-center rounded-[20px] bg-accent/10 text-accent;
+}
+.setup-icon svg { width: 58%; height: 58%; }
+.setup-heading h2 {
+  @apply font-semibold tracking-tight;
+  font-size: clamp(26px, 4cqw, 36px);
+  line-height: 1.4;
+}
+.setup-heading p { @apply mt-1 text-fg/65; }
+.setup-card button {
+  @apply transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50;
+}
+.setup-modes {
+  @apply grid grid-cols-2 gap-1 rounded-2xl bg-fg/[0.065] p-1;
+}
+.setup-modes button {
+  @apply flex min-h-16 items-center justify-center gap-3 rounded-xl px-3 py-2 font-semibold text-fg/75 hover:text-accent;
+}
+.setup-modes button[aria-pressed="true"] {
+  @apply bg-surface text-accent shadow-md;
+}
+.setup-modes svg, .setup-start svg { @apply size-7 shrink-0; }
+.setup-options { @apply mt-6 divide-y divide-fg/10 border-y border-fg/10; }
+.setup-options button {
+  @apply grid min-h-[76px] w-full items-center gap-5 px-3 py-3 text-left font-semibold hover:bg-accent/5;
+  grid-template-columns: 36px auto minmax(0, 1fr) 24px;
+}
+.setup-options svg, .setup-privacy svg { @apply size-9 shrink-0 text-fg/60; }
+.setup-options svg:last-child { @apply size-6; }
+.setup-value { @apply text-right font-normal text-fg/85; }
+.setup-privacy {
+  @apply my-7 flex items-center gap-5 px-3 text-fg/80;
+  font-size: 0.93em;
+}
+.setup-start {
+  @apply flex min-h-[68px] w-full items-center justify-center gap-4 rounded-2xl bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-700;
+  font-size: 1.15em;
+}
+@container (max-width: 640px) {
+  .setup-card { padding: 18px; border-radius: 18px; font-size: 16px; }
+  .setup-heading { gap: 14px; margin-bottom: 20px; }
+  .setup-heading h2 { font-size: 23px; }
+  .setup-icon { width: 50px; height: 50px; border-radius: 13px; }
+  .setup-modes button { min-height: 44px; gap: 6px; padding: 8px; }
+  .setup-modes svg, .setup-start svg { width: 20px; height: 20px; }
+  .setup-options { margin-top: 16px; }
+  .setup-options button { min-height: 54px; grid-template-columns: 22px auto minmax(0, 1fr) 18px; }
+  .setup-options button, .setup-privacy { gap: 10px; padding-inline: 2px; }
+  .setup-options button svg, .setup-privacy svg { width: 22px; height: 22px; }
+  .setup-privacy { margin-block: 20px; }
+  .setup-start { min-height: 48px; border-radius: 12px; }
+}
+@container (max-width: 390px) {
+  .setup-modes { grid-template-columns: 1fr; }
+  .setup-options button { grid-template-columns: 22px minmax(0, 1fr) 20px; row-gap: 2px; }
+  .setup-value { grid-column: 2; text-align: left; }
+  .setup-options svg { grid-row: 1 / 3; }
+  .setup-options svg:last-child { grid-column: 3; }
 }
 @media (max-height: 550px) {
   .summary-toolbar {
@@ -627,9 +805,7 @@ function transcribeOnly() {
     min-height: 160px;
   }
   .summary-empty {
-    justify-content: flex-start;
     padding: 12px 24px;
-    gap: 8px;
   }
 }
 .summary-actions button {

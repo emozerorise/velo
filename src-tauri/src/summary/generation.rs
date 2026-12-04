@@ -1,4 +1,4 @@
-//! Each generation makes one request. The pipeline owns bounded splitting.
+//! Recovery stays within the current excerpt. The pipeline owns bounded splitting.
 use super::{completion_request, prompt, transport, validation, JobInput};
 use crate::errors::{ModelErrorCode, Result, VeloError};
 use std::{
@@ -14,12 +14,10 @@ pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     }
 }
 
+pub(super) use transport::igenco;
+
 // The gateway mistakes compact source IDs for passport numbers. Only change
 // application-generated labels on the wire. Keep quoted transcript text intact.
-pub(super) fn igenco(base: &str) -> bool {
-    base.trim().trim_end_matches('/') == "https://llm-gateway.igenco.dev/v1"
-}
-
 fn translate_labels(text: &str, from: &str, to: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pieces = text.split('[');
@@ -136,7 +134,10 @@ impl<'a> Generation<'a> {
                 segment_rows(source)
             };
             text.push_str(&reminder.replace("[S000001]", "[Segment 000001]"));
-            text.push_str("\nFor every factual paragraph and every bullet, put the supporting labels on that same line. Copy each label exactly as supplied, including all digits. Use separate square brackets for each source. Never share one citation across multiple bullets. Use only actual supplied labels.");
+            if self.input.settings.format != crate::storage::settings_store::SummaryFormat::Meeting
+            {
+                text.push_str("\nFor every factual paragraph and every bullet, put the supporting labels on that same line. Copy each label exactly as supplied, including all digits. Use separate square brackets for each source. Never share one citation across multiple bullets. Use only actual supplied labels.");
+            }
             text
         } else {
             format!("{source}{reminder}")
@@ -178,64 +179,102 @@ impl<'a> Generation<'a> {
             } else {
                 "direct"
             },
-            physical_call = self.used,
+            generation = self.used,
             source_bytes = source.len(),
             output_tokens = req.max_tokens,
             "summary request"
         );
-        let result = transport::stream_chat(
-            transport::dialect_for(&self.input.settings.provider).as_ref(),
-            &self.input.settings.base_url,
-            self.input.api_key.as_deref(),
-            &req,
-            self.cancel,
-            |_| {},
-            || {},
-        )
-        .await;
-        check_cancel(self.cancel)?;
-        let answer = result.map_err(|error| match error {
-            VeloError::Model {
-                code: ModelErrorCode::OutputLimit,
-                ..
-            } => VeloError::Summary("summary_output_limit".into()),
-            other => other,
-        })?;
-        let answer = if igenco(&self.input.settings.base_url) {
-            gateway_references(&answer)
-        } else {
-            answer
-        };
-        let labels = labels.iter().map(String::as_str).collect();
-        let mut answer = validation::canonical_references(answer.trim(), &labels);
-        if combine {
-            // Combining notes can introduce an ID absent from those notes. Drop
-            // that link locally; never guess a replacement or rewrite the prose.
-            // Validation below still requires a supplied citation in every block.
-            let unknown: Vec<_> = validation::note_labels(&answer)
-                .into_iter()
-                .filter(|id| !labels.contains(id))
-                .map(str::to_owned)
-                .collect();
-            for id in &unknown {
-                answer = answer.replace(&format!("[{id}]"), "");
-            }
-            if !unknown.is_empty() {
-                tracing::debug!(
-                    removed = unknown.len(),
-                    "discarded unsupplied combination references"
-                );
+        let gateway = igenco(&self.input.settings.base_url);
+        self.complete(req, labels, combine, gateway).await
+    }
+
+    async fn complete(
+        &self,
+        mut req: transport::ChatRequest,
+        labels: &BTreeSet<String>,
+        combine: bool,
+        gateway: bool,
+    ) -> Result<String> {
+        let dialect = transport::dialect_for(&self.input.settings.provider);
+        for attempt in 0..=1 {
+            let result = if gateway {
+                transport::buffered_summary(
+                    dialect.as_ref(),
+                    &self.input.settings.base_url,
+                    self.input.api_key.as_deref(),
+                    &req,
+                    self.cancel,
+                )
+                .await
+            } else {
+                transport::stream_chat(
+                    dialect.as_ref(),
+                    &self.input.settings.base_url,
+                    self.input.api_key.as_deref(),
+                    &req,
+                    self.cancel,
+                    |_| {},
+                    || {},
+                )
+                .await
+            };
+            check_cancel(self.cancel)?;
+            let answer = result.map_err(|error| match error {
+                VeloError::Model {
+                    code: ModelErrorCode::OutputLimit,
+                    ..
+                } => VeloError::Summary("summary_output_limit".into()),
+                other => other,
+            })?;
+            let answer = if gateway {
+                gateway_references(&answer)
+            } else {
+                answer
+            };
+            match checked_answer(&answer, labels, combine) {
+                Ok(answer) => return Ok(answer),
+                Err(reason) if !gateway => return Err(VeloError::Summary(reason)),
+                Err(_) if attempt == 0 => {
+                    tracing::info!("retrying gateway citations on the same source");
+                    req.user.push_str("\nRegenerate with exact source labels. Use only ## headings and one bullet per point, including tasks. End every bullet with its own copied supporting label. No uncited introduction, standalone captions or tables.");
+                    if !fits(&req) {
+                        break;
+                    }
+                }
+                Err(_) => break,
             }
         }
-        validation::validate(&answer, &labels).map_err(|reason| {
-            if igenco(&self.input.settings.base_url) {
-                VeloError::Summary("summary_gateway_invalid_sources".into())
-            } else {
-                VeloError::Summary(reason)
-            }
-        })?;
-        Ok(answer)
+        Err(VeloError::Summary("summary_gateway_invalid_sources".into()))
     }
+}
+fn checked_answer(
+    answer: &str,
+    labels: &BTreeSet<String>,
+    combine: bool,
+) -> std::result::Result<String, String> {
+    let labels = labels.iter().map(String::as_str).collect();
+    let mut answer = validation::canonical_references(answer.trim(), &labels);
+    if combine {
+        // Combining notes can introduce an ID absent from those notes. Drop
+        // that link locally; never guess a replacement or rewrite the prose.
+        // Validation below still requires a supplied citation in every block.
+        let unknown: Vec<_> = validation::note_labels(&answer)
+            .into_iter()
+            .filter(|id| !labels.contains(id))
+            .map(str::to_owned)
+            .collect();
+        for id in &unknown {
+            answer = answer.replace(&format!("[{id}]"), "");
+        }
+        if !unknown.is_empty() {
+            tracing::debug!(
+                removed = unknown.len(),
+                "discarded unsupplied combination references"
+            );
+        }
+    }
+    validation::validate(&answer, &labels)?;
+    Ok(answer)
 }
 fn fits(req: &transport::ChatRequest) -> bool {
     // Conservative UTF-8 estimate retained for Thai and escaped source rows.
@@ -335,5 +374,103 @@ mod tests {
             translate_labels("[[PASSPORT REDACTED]]", "Segment ", "S"),
             "[[PASSPORT REDACTED]]"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/support/summary_model.rs"]
+mod wire;
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use wire::{Model, Reply};
+
+    fn job(base: String) -> JobInput {
+        JobInput {
+            path: "test".into(),
+            segments: vec![],
+            settings: crate::storage::settings_store::SummarySettings {
+                base_url: base,
+                provider: "openai".into(),
+                ..Default::default()
+            },
+            vocabulary: String::new(),
+            transcript_language: "th".into(),
+            api_key: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_failure_and_missing_citations_reuse_source_and_system() {
+        let model = Model::start(|_, i| match i {
+            0 => Reply {
+                status: 503,
+                ..Reply::complete("")
+            },
+            1 => Reply::complete("Missing citation"),
+            _ => Reply::complete("- Approved [Segment 000001]"),
+        });
+        let input = job(model.base.clone());
+        let cancel = AtomicBool::new(false);
+        let session = Generation::new(&input, &cancel);
+        let req = session.request("[Segment 000001] Approved", false, false);
+        let answer = session
+            .complete(req, &BTreeSet::from(["S000001".into()]), false, true)
+            .await
+            .unwrap();
+        assert!(answer.contains("[S000001]"));
+        let calls = model.requests.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0], calls[1]);
+        assert_eq!(calls[1]["messages"][0], calls[2]["messages"][0]);
+        let user = |i: usize| calls[i]["messages"][1]["content"].as_str().unwrap();
+        assert!(user(2).starts_with(user(1)) && user(2) != user(1));
+    }
+
+    #[tokio::test]
+    async fn permanent_errors_stop_and_invalid_repair_never_passes() {
+        for (status, count) in [(401, 1), (200, 2), (503, 3)] {
+            let model = Model::start(move |_, _| Reply {
+                status,
+                ..Reply::complete("Unsupported [Segment 999999]")
+            });
+            let input = job(model.base.clone());
+            let cancel = AtomicBool::new(false);
+            let session = Generation::new(&input, &cancel);
+            let req = session.request("[Segment 000001] Approved", false, false);
+            let err = session
+                .complete(req, &BTreeSet::from(["S000001".into()]), false, true)
+                .await
+                .unwrap_err();
+            if status == 200 {
+                assert!(err.to_string().contains("summary_gateway_invalid_sources"));
+            }
+            assert_eq!(model.requests.lock().unwrap().len(), count);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_stops_backoff_before_another_request() {
+        let model = Model::start(|_, _| Reply {
+            status: 503,
+            ..Reply::complete("")
+        });
+        let input = job(model.base.clone());
+        let cancel = AtomicBool::new(false);
+        let session = Generation::new(&input, &cancel);
+        let req = session.request("[Segment 000001] Approved", false, false);
+        let labels = BTreeSet::from(["S000001".into()]);
+        let stop = async {
+            while model.requests.lock().unwrap().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            cancel.store(true, Ordering::Release);
+        };
+        let (result, ()) = tokio::join!(session.complete(req, &labels, false, true), stop);
+        assert!(result.unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(model.requests.lock().unwrap().len(), 1);
     }
 }

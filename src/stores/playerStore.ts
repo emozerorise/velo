@@ -22,17 +22,20 @@ export const usePlayerStore = defineStore('player', () => {
   const seekPreview = ref<number | null>(null);
 
   let unlistenFunctions: (() => void)[] = [];
+  // mpv can still emit end-file, time and track events after an explicit stop.
+  let closed = false;
+  let opening: string | null = null;
 
   async function initListeners() {
     // Cleanup any existing listeners
     cleanupListeners();
 
     const u1 = await listen<PlaybackState>('velo://player-state', (event) => {
-      state.value = event.payload;
+      if (!closed) state.value = event.payload;
     });
 
     const u2 = await listen<TimeUpdate>('velo://time-update', (event) => {
-      if (!isDraggingTimeline.value) {
+      if (!closed && !isDraggingTimeline.value) {
         currentTime.value = event.payload.current_time;
         duration.value = event.payload.duration;
         percent.value = event.payload.percent;
@@ -40,11 +43,14 @@ export const usePlayerStore = defineStore('player', () => {
     });
 
     const u3 = await listen<MediaInfo>('velo://media-loaded', (event) => {
+      if (closed) return;
+      opening = null;
       mediaInfo.value = event.payload;
       duration.value = event.payload.duration;
     });
 
     const u4 = await listen<Track[]>('velo://tracks-changed', (event) => {
+      if (closed) return;
       audioTracks.value = event.payload.filter((t) => t.type === 'audio');
       subtitleTracks.value = event.payload.filter((t) => t.type === 'sub');
     });
@@ -80,11 +86,29 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function loadFile(path: string, startTime?: number): void {
+    closed = false;
+    opening = path;
     state.value = 'loading';
     playerService.loadFile(path, startTime).catch((e: unknown) => {
+      if (opening !== path) return;
+      opening = null;
       state.value = 'error';
       console.error('Failed to load file:', e);
     });
+  }
+
+  function closeIfCurrent(path: string): void {
+    if ((opening ?? mediaInfo.value?.path) !== path) return;
+    closed = true;
+    opening = null;
+    dispatch('stop', () => playerService.stop());
+    mediaInfo.value = null;
+    state.value = 'idle';
+    currentTime.value = duration.value = percent.value = 0;
+    audioTracks.value = [];
+    subtitleTracks.value = [];
+    isDraggingTimeline.value = false;
+    seekPreview.value = null;
   }
 
   function togglePlay(): void {
@@ -151,6 +175,7 @@ export const usePlayerStore = defineStore('player', () => {
     initListeners,
     cleanupListeners,
     loadFile,
+    closeIfCurrent,
     togglePlay,
     play,
     pause,

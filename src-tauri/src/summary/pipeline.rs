@@ -1,6 +1,7 @@
 //! Model-written prose with local source-reference checks and one atomic save.
 use super::{
     generation::{check_cancel, Generation},
+    names,
     parts::{self, SourceSnapshot},
     prompt, validation, JobInput, Summary, SummaryStore,
 };
@@ -10,13 +11,39 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-// A gateway answer with unusable references can be regenerated from smaller
-// source packets. Never guess a reference or feed a rejected answer forward.
+// A gateway can impose a smaller input limit than the configured model window.
+// Reuse the bounded split path and keep already accepted excerpts.
 fn can_split(code: &str) -> bool {
-    matches!(
-        code,
-        "summary_output_limit" | "summary_gateway_invalid_sources"
-    )
+    matches!(code, "summary_context_limit" | "summary_output_limit")
+}
+
+// A short opening can mislead transcription language detection. Count distinct
+// utterances so repeated captions cannot outweigh the meeting itself.
+fn meeting_language<'a>(
+    configured: &str,
+    detected: &str,
+    rows: impl Iterator<Item = &'a str>,
+) -> String {
+    let fallback = prompt::resolve_language(configured, detected);
+    if configured != "auto" || !matches!(fallback.as_str(), "auto" | "th" | "en") {
+        return fallback;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let (mut thai, mut latin, mut total) = (0usize, 0usize, 0usize);
+    for row in rows.map(str::trim).filter(|row| seen.insert(*row)) {
+        for c in row.chars().filter(|c| c.is_alphabetic()) {
+            total += 1;
+            thai += usize::from(('ก'..='๎').contains(&c));
+            latin += usize::from(c.is_ascii_alphabetic());
+        }
+    }
+    if thai >= 40 && thai * 3 >= total * 2 {
+        "th".into()
+    } else if fallback == "th" && latin >= 40 && latin * 4 >= total * 3 {
+        "en".into()
+    } else {
+        fallback
+    }
 }
 
 pub async fn run(
@@ -28,8 +55,11 @@ pub async fn run(
     check_cancel(cancel)?;
     let snapshot = SourceSnapshot::new(&input.segments, &input.settings.base_url)?;
     let mut resolved = input.clone();
-    resolved.settings.language =
-        prompt::resolve_language(&input.settings.language, &input.transcript_language);
+    resolved.settings.language = meeting_language(
+        &input.settings.language,
+        &input.transcript_language,
+        input.segments.iter().map(|row| row.text.as_str()),
+    );
     let mut session = Generation::new(&resolved, cancel);
     let all = snapshot.packet(std::slice::from_ref(&(0..snapshot.len())))?;
     let mut direct_limited = false;
@@ -76,7 +106,9 @@ pub async fn run(
                     notes.push(text);
                     index += 1;
                 }
-                Err(VeloError::Summary(code)) if can_split(&code) => {
+                Err(VeloError::Summary(code))
+                    if can_split(&code) && pending[index].owned.len() > 1 =>
+                {
                     let children =
                         parts::split(&snapshot, &pending[index], pending.len(), |packet| {
                             session.fits(&packet.text, true, false)
@@ -95,7 +127,7 @@ pub async fn run(
         {
             Ok(text) => text,
             Err(VeloError::Summary(code))
-                if (code == "summary_context_limit" || can_split(&code))
+                if (can_split(&code) || code == "summary_gateway_invalid_sources")
                     && resolved.settings.format
                         != crate::storage::settings_store::SummaryFormat::Custom =>
             {
@@ -103,21 +135,12 @@ pub async fn run(
                 // when a single final answer fails validation or cannot fit; never recursively
                 // summarize the summaries or reuse a truncated final response.
                 let thai = resolved.settings.language == "th";
-                let heading = match resolved.settings.format {
-                    crate::storage::settings_store::SummaryFormat::KeyPoints => {
-                        if thai {
-                            "ประเด็นสำคัญ"
-                        } else {
-                            "Key points"
-                        }
-                    }
-                    _ => {
-                        if thai {
-                            "ประเด็นที่คุยกัน"
-                        } else {
-                            "Topics discussed"
-                        }
-                    }
+                let key_points = resolved.settings.format
+                    == crate::storage::settings_store::SummaryFormat::KeyPoints;
+                let (prefix, level) = match (key_points, thai) {
+                    (true, true) => ("## ประเด็นสำคัญ\n\n", "###"),
+                    (true, false) => ("## Key points\n\n", "###"),
+                    (false, _) => ("", "##"),
                 };
                 tracing::debug!(
                     parts = notes.len(),
@@ -125,12 +148,12 @@ pub async fn run(
                     "assembled complete excerpts locally"
                 );
                 format!(
-                    "## {heading}\n\n{}",
+                    "{prefix}{}",
                     notes
                         .iter()
                         .enumerate()
                         .map(|(i, text)| format!(
-                            "### {} {}\n\n{text}",
+                            "{level} {} {}\n\n{text}",
                             if thai {
                                 "ช่วงที่"
                             } else {
@@ -146,6 +169,7 @@ pub async fn run(
         }
     };
     progress("checking_references", 0, 1);
+    let markdown = names::normalize(&markdown, &input.segments, &input.vocabulary);
     let all = snapshot.packet(std::slice::from_ref(&(0..snapshot.len())))?;
     let labels = all.labels.iter().map(String::as_str).collect();
     validation::validate(&markdown, &labels).map_err(VeloError::Summary)?;
@@ -170,4 +194,49 @@ pub async fn run(
     };
     store.save(&summary)?;
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{can_split, meeting_language};
+
+    #[test]
+    fn mixed_speech_and_repeated_captions_keep_the_detected_language() {
+        let thai = "วันนี้ประชุมเรื่องการติดตามผลการดำเนินงานและการตรวจเอกสารของคณะกรรมการ";
+        let english = "We agreed to review the complete proposal before sharing the next revision";
+        let rows = std::iter::repeat_n(thai, 100).chain([english]);
+        assert_eq!(meeting_language("auto", "en", rows), "en");
+        assert_eq!(meeting_language("auto", "ja", [thai].into_iter()), "ja");
+    }
+
+    #[test]
+    fn auto_uses_clear_body_evidence_and_respects_overrides() {
+        let thai = [
+            "วันนี้ประชุมเรื่องการติดตามผลการดำเนินงานและการตรวจเอกสารของคณะกรรมการ",
+            "API",
+        ];
+        assert_eq!(meeting_language("auto", "en", thai.into_iter()), "th");
+        assert_eq!(meeting_language("en", "th", thai.into_iter()), "en");
+        assert_eq!(
+            meeting_language("auto", "th", ["API", "OK"].into_iter()),
+            "th"
+        );
+        assert_eq!(
+            meeting_language(
+                "auto",
+                "th",
+                ["We agreed to review the complete proposal before sharing the next revision"]
+                    .into_iter()
+            ),
+            "en"
+        );
+    }
+
+    #[test]
+    fn recover_from_context_rejections_but_never_retry_generic_provider_errors() {
+        assert!(!can_split("summary_gateway_invalid_sources"));
+        assert!(can_split("summary_context_limit"));
+        assert!(!can_split("The provider returned 400 Bad Request"));
+        assert!(!can_split("summary_work_limit"));
+    }
 }

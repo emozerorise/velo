@@ -5,7 +5,7 @@
         <div class="progress-icon"><Sparkles aria-hidden="true" /></div>
         <div>
           <p class="progress-eyebrow">{{ formatLabel }}</p>
-          <h2>{{ t("summary.progressTitle") }}</h2>
+          <h2>{{ t(keepPrevious ? "summary.progressTitle" : "job.summary") }}</h2>
         </div>
         <span class="progress-live"
           ><span />{{ t("summary.progressWorking") }}</span
@@ -32,6 +32,10 @@
           :style="progress >= 0 ? { width: `${percent}%` } : undefined"
         />
       </div>
+      <p class="mt-3 text-sm text-fg/70">
+        <span v-if="stage === 'writing_parts'">{{ t('job.parts') }} · </span>
+        <StageTime :progress="progress" :estimate="estimate" />
+      </p>
       <ol class="progress-steps" :aria-label="t('summary.progressSteps')">
         <li
           v-for="(step, index) in steps"
@@ -49,7 +53,7 @@
         </li>
       </ol>
       <div class="progress-footer">
-        <span>{{ t("summary.progressKeep") }}</span>
+        <span v-if="keepPrevious">{{ t("summary.progressKeep") }}</span>
         <button type="button" @click="$emit('cancel')">
           {{ t("summary.cancel") }}
         </button>
@@ -61,11 +65,15 @@
 </template>
 
 <script setup lang="ts">
+import StageTime from "./StageTime.vue";
+import type { Estimate } from "@/utils/stageTiming";
 import { computed } from "vue";
 import { Check, Loader2, Sparkles } from "@lucide/vue";
 import { useI18n } from "@/composables/useI18n";
 import type { ChainStage } from "@/types/summary";
 const props = defineProps<{
+  estimate?: Estimate | null;
+  keepPrevious?: boolean;
   label: string;
   stage: ChainStage | null;
   progress: number;
@@ -248,6 +256,7 @@ h2 {
   line-height: 1.7;
 }
 .progress-footer button {
+  margin-left: auto;
   margin-left: auto;
   flex-shrink: 0;
   padding: 8px 14px;

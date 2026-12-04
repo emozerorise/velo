@@ -13,6 +13,7 @@ import type {
 } from "@/types/settings";
 import { setLocale } from "@/composables/useI18n";
 import { defaultFont, fontCss, type FontFamily } from "@/utils/fonts";
+import { DEFAULT_CONTEXT_TOKENS } from "@/utils/summaryProviders";
 
 export type SettingsTab =
   | "general"
@@ -60,13 +61,13 @@ export const useSettingsStore = defineStore("settings", () => {
     },
     summary: {
       format: "meeting",
-      meeting_detail: "standard",
+      meeting_detail: "detailed",
       provider: "ollama",
       base_url: "http://localhost:11434",
       model: "qwen3:30b-instruct",
       language: "auto",
       instructions: "",
-      context_tokens: 32768,
+      context_tokens: DEFAULT_CONTEXT_TOKENS,
     },
     updates: { auto_check: true, last_checked_at: 0, skipped_version: "" },
   });
@@ -135,6 +136,7 @@ export const useSettingsStore = defineStore("settings", () => {
     });
   }
   async function saveSummaryOptions(options: {
+    model?: string;
     format?: SummaryFormat;
     meeting_detail?: MeetingDetail;
     showTimestamps?: boolean;
@@ -152,6 +154,7 @@ export const useSettingsStore = defineStore("settings", () => {
         next.general.show_summary_timestamps = options.showTimestamps;
       if (options.instructions !== undefined)
         next.summary.instructions = options.instructions;
+      if (options.model !== undefined) next.summary.model = options.model;
       if (options.format !== undefined) next.summary.format = options.format;
       if (options.meeting_detail !== undefined) next.summary.meeting_detail = options.meeting_detail;
       try {
@@ -163,6 +166,7 @@ export const useSettingsStore = defineStore("settings", () => {
             options.showTimestamps;
         if (options.instructions !== undefined)
           settings.value.summary.instructions = options.instructions;
+        if (options.model !== undefined) settings.value.summary.model = options.model;
         if (options.format !== undefined)
           settings.value.summary.format = options.format;
         if (options.meeting_detail !== undefined)

@@ -56,6 +56,29 @@ function transcript(segments = 3): Transcript {
 }
 
 describe('the transcribe-and-summarise chain', () => {
+  it('ignores late playback and summary events after closing the recording', async () => {
+    const player = usePlayerStore();
+    const store = useSummaryStore();
+    await player.initListeners();
+    const media = player.mediaInfo!;
+    store.stage = 'checking_references';
+    player.closeIfCurrent(PATH);
+    await store.loadForCurrentMedia();
+    emit('velo://player-state', 'ended');
+    emit('velo://time-update', {current_time: 20, duration: 60, percent: 33});
+    emit('velo://media-loaded', media);
+    emit('velo://summary-ready', {path: PATH, markdown: 'Late result'});
+    expect(player.mediaInfo).toBeNull();
+    expect(player.state).toBe('idle');
+    expect(player.duration).toBe(0);
+    expect(store.summary).toBeNull();
+    expect(store.isRunning).toBe(false);
+    player.loadFile(PATH);
+    emit('velo://media-loaded', media);
+    expect(player.mediaInfo?.path).toBe(PATH);
+    player.cleanupListeners();
+  });
+
   it.each(['extracting_evidence','checking_evidence','composing_summary'])('handles %s through registered progress events and preserves cached content on failure', async(stage)=>{
     const store=useSummaryStore();
     store.summary={path:PATH,model:'old',language:'th',markdown:'Previous summary',created_at:0,source_segments:3};

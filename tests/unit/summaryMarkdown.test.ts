@@ -1,7 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { parseInline, parseSummary } from '@/utils/summaryMarkdown';
+import { parseInline, parseSummary, summaryForCopy } from '@/utils/summaryMarkdown';
 
 describe('parseInline', () => {
+  it('resolves fractional citations only to exact starts, including hour boundaries', () => {
+    const rows = [1944.38, 1944.54, 4920, 4920.62, 4920.62].map(start => ({
+      start, end: start + 1, text: 'source',
+    }));
+    const line = 'Result [32:24.38] [32:24.54] [1:22:00.0] [1:22:00.62]';
+    expect(parseInline(line, rows).filter(p => p.type === 'stamp').map(p => p.seconds))
+      .toEqual([1944.38, 1944.54, 4920, 4920.62]);
+    expect(parseInline('[32:24.39]', rows)[0].type).toBe('text');
+    expect(summaryForCopy(line, false)).toBe('Result');
+    expect(summaryForCopy(line, true)).toBe(line);
+  });
   const sources = [{ start: 30.9, end: 37.38, text: 'source' }];
   it('seeks the exact source start, not the rounded label or a nearby interval', () => {
     expect(parseInline('Supported [00:30]', sources)).toContainEqual({

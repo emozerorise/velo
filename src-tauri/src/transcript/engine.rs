@@ -402,6 +402,11 @@ pub(super) fn transcribe_chunked_with_device(
         ));
     }
 
+    // macOS uses Metal. Report it only after Whisper confirms initialization,
+    // without changing its device selection or guessing the hardware name.
+    #[cfg(target_os = "macos")]
+    let gpu_name =
+        (device == TranscriptionDevice::Gpu).then(|| gpu_name.unwrap_or_else(|| "Metal".into()));
     if let Some(name) = gpu_name {
         tracing::info!(gpu = %name, "Whisper initialized transcription GPU");
         on_gpu(name);

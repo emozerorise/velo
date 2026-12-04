@@ -70,7 +70,7 @@ const tools = computed(
         id: 'chat',
         label: 'workspace.chatTitle',
         icon: MessageCircle,
-        active: workspace.chatVisible,
+        active: workspace.chatVisible && !workspace.chatInline,
         controls: 'workspace-chat',
         action: toggleChat,
       },

@@ -6,36 +6,72 @@ import SummaryTab from "@/components/transcript/SummaryTab.vue";
 import SummaryLine from "@/components/transcript/SummaryLine.vue";
 import SummarySectionBody from "@/components/transcript/SummarySectionBody.vue";
 import {
+  summaryForCopy,
   groupSummarySections,
   parseInline,
   parseSummary,
 } from "@/utils/summaryMarkdown";
+import { useTranscriptStore } from "@/stores/transcriptStore";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSummaryStore } from "@/stores/summaryStore";
 import { setLocale } from "@/composables/useI18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 describe("summary reading sections", () => {
-  it("preserves source section order for detailed meetings without changing standard meeting order", () => {
-    const markdown =
-      "## Overview\nOverview\n## Topics discussed\nReason\n## Decisions\nDecision";
-    expect(
-      groupSummarySections(markdown, "meeting", [], "detailed").map(
-        (s) => s.kind,
-      ),
-    ).toEqual(["overview", "topics", "decisions"]);
-    expect(
-      groupSummarySections(markdown, "meeting", [], "standard").map(
-        (s) => s.kind,
-      ),
-    ).toEqual(["overview", "decisions", "topics"]);
+  it("reads and copies doubled task bullets as ordinary list items", () => {
+    const md = "## Work\n  - - [ ] Review [00:10]\n- - ordinary text";
+    expect(parseSummary(md)[1]).toMatchObject({
+      depth: 1, task: { line: 1, checked: false },
+      parts: [{ type: "text", text: "Review " }, { type: "stamp", label: "00:10" }],
+    });
+    expect(summaryForCopy(md, true)).toBe(md.replace("- - [ ]", "-"));
+  });
+  it("hides an empty reference column while preserving table content", () => {
+    const table = "| Item | อ้างอิง |\n| --- | --- |\n| A | [00:10] |";
+    expect(parseSummary(summaryForCopy(table, false))[0]).toMatchObject({
+      type: "table", headers: ["Item"], rows: [[[{ type: "text", text: "A" }]]],
+    });
+    expect(parseSummary(table)[0]).toMatchObject({ headers: ["Item", "อ้างอิง"] });
+  });
+  it("keeps task text under its topic when copying", () => {
+    const markdown = "## Topics discussed\nDetails\n## เตรียมระบบ OTP\n- [ ] First [00:10]\n- [x] Second [00:20]";
+    const [, actions] = groupSummarySections(markdown);
+    expect(actions.kind).toBe("actions");
+    expect(actions.nodes[0]).toMatchObject({ task: { line: 3, checked: false } });
+    expect(summaryForCopy(markdown, false)).toContain("- First\n- Second");
+  });
+  it("renders cited table cells and read-only tasks without treating text as HTML", async () => {
+    const [section] = groupSummarySections(
+      "## Work\n| Area | Result |\n| :--- | ---: |\n| A \\| B | **Ready** [00:10] |\n- [x] <script> [00:20]",
+    );
+    const html = await renderToString(createSSRApp(SummarySectionBody, {
+      nodes: section.nodes, showTimestamps: true,
+    }));
+    expect(html).toContain("<table");
+    expect(html).toContain("A | B");
+    expect(html).toContain("00:10");
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).toContain("summary-bullet");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("00:20");
+  });
+  it("shows one seek target and a disclosure for remaining times", async () => {
+    const html = await renderToString(createSSRApp(SummaryLine, {
+      parts: parseInline("Task [00:10] [00:10] [00:20] [00:30]"),
+      showTimestamps: true,
+    }));
+    expect(html).toContain("00:10");
+    expect(html).not.toContain("00:20");
+    expect(html).not.toContain("00:30");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("+2");
   });
   it("keeps model subheadings and their cited tasks inside the parent section", async () => {
     const sections = groupSummarySections(
       "## Action items\n### Agreed tasks\n- Task [00:30]\n### Suggestions\n- Proposal [00:37]\n## Overview\nIntro",
     );
-    expect(sections.map((s) => s.title)).toEqual(["Overview", "Action items"]);
-    const tasks = sections[1];
+    expect(sections.map((s) => s.title)).toEqual(["Action items", "Overview"]);
+    const tasks = sections[0];
     expect(tasks.nodes).toHaveLength(4);
     const html = await renderToString(
       createSSRApp(SummarySectionBody, { nodes: tasks.nodes }),
@@ -45,19 +81,6 @@ describe("summary reading sections", () => {
     expect(html).toContain("Task");
     expect(html.indexOf("Task")).toBeLessThan(html.indexOf("Suggestions"));
     expect(html).not.toContain("Not specified");
-  });
-  it("preserves the requested section order for custom and key-point summaries", () => {
-    for (const format of ["custom", "key_points"] as const) {
-      const sections = groupSummarySections(
-        "## My focus\nOriginal\n## Action items\n- Task\n## Overview\nLast",
-        format,
-      );
-      expect(sections.map((section) => section.title)).toEqual([
-        "My focus",
-        "Action items",
-        "Overview",
-      ]);
-    }
   });
   it("treats headings matching JavaScript property names as ordinary model text", () => {
     expect(groupSummarySections("## constructor\nText")[0].kind).toBe("other");
@@ -78,7 +101,7 @@ describe("summary reading sections", () => {
       "เรื่องที่ยังค้าง",
     ],
   ])(
-    "prioritises outcomes without losing the original blocks (%s)",
+    "preserves legacy headings and their original order (%s)",
     (...titles) => {
       const markdown = titles
         .map((title, i) => `## ${title}\n- Point ${i} [00:10]\n  - Detail ${i}`)
@@ -86,13 +109,13 @@ describe("summary reading sections", () => {
       const sections = groupSummarySections(markdown);
       expect(sections.map((section) => section.kind)).toEqual([
         "overview",
+        "topics",
         "decisions",
         "actions",
-        "topics",
         "questions",
       ]);
       expect(sections.flatMap((section) => section.nodes)).toHaveLength(10);
-      expect(sections[1].nodes).toEqual(
+      expect(sections[2].nodes).toEqual(
         parseSummary("- Point 2 [00:10]\n  - Detail 2"),
       );
     },
@@ -104,21 +127,45 @@ describe("summary reading sections", () => {
     );
     expect(sections.map(({ title }) => title)).toEqual([
       null,
+      "Custom",
+      "Custom",
       "Decisions",
-      "Custom",
-      "Custom",
     ]);
     expect(sections.flatMap(({ nodes }) => nodes)).toEqual([
       ...parseSummary("Preamble"),
       ...parseSummary("Text"),
       ...parseSummary("- Other"),
     ]);
-    expect(sections[1].nodes).toEqual([]);
+    expect(sections[3].nodes).toEqual([]);
     expect(groupSummarySections("")).toEqual([]);
   });
 });
 
 describe("summary reading presentation", () => {
+  it("offers both workflows and identifies the remote destination before starting", async () => {
+    setLocale("th");
+    const store = useSummaryStore();
+    store.summary = null;
+    store.status = { provider: "openai", base_url: "https://example.org/v1", model: "test", configured: true, remote: true, has_key: true };
+    const html = await renderToString(createSSRApp(SummaryTab).use(getActivePinia()!));
+    for (const label of ["เตรียมสรุปไฟล์", "เลือกวิธีประมวลผลไฟล์นี้", "ถอดเสียงและสรุป", "เริ่มถอดเสียงและสรุป", "ถอดเสียงอย่างเดียว", "โมเดล", "example.org"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).not.toContain("example.org/v1");
+  });
+
+  it("offers summarising the existing transcript without a second transcription", async () => {
+    setLocale("en");
+    const store = useSummaryStore();
+    store.summary = null;
+    store.status = { provider: "ollama", base_url: "http://localhost:11434", model: "test", configured: true, remote: false, has_key: false };
+    useTranscriptStore().transcript = { path: "/sample.mp3", language: "en", model: "test", prompt: "", created_at: 0, segments: [{start: 0, end: 1, text: "Hello"}] };
+    const html = await renderToString(createSSRApp(SummaryTab).use(getActivePinia()!));
+    expect(html).toContain("Summarise transcript");
+    expect(html).not.toContain("Transcribe only");
+    expect(html).toContain("Stays on this machine.");
+  });
+
   it.each([false, true])(
     "uses saved detail for its badge and initially expanded discussion, not next-run settings (%s)",
     async (detailed) => {
@@ -138,10 +185,7 @@ describe("summary reading presentation", () => {
       expect(html.includes('data-testid="saved-summary-detail"')).toBe(
         detailed,
       );
-      if (detailed)
-        expect(html.indexOf("Context")).toBeLessThan(html.indexOf("Ship it"));
-      else
-        expect(html.indexOf("Ship it")).toBeLessThan(html.indexOf("Context"));
+      expect(html.indexOf("Context")).toBeLessThan(html.indexOf("Ship it"));
     },
   );
   it("explains intermediate grouping while a long summary is running", async () => {
@@ -315,7 +359,7 @@ describe("summary reading presentation", () => {
       );
       expect(html).toContain("<details");
       expect(html).not.toContain("<details open");
-      expect(html.indexOf("Ship it")).toBeLessThan(html.indexOf("Context"));
+      expect(html.indexOf("Context")).toBeLessThan(html.indexOf("Ship it"));
       expect(html).toContain(
         locale === "th" ? "ขยายพื้นที่อ่าน" : "Expand reading area",
       );
@@ -337,7 +381,7 @@ describe("summary reading presentation", () => {
       }),
     );
     expect(html).toContain('aria-label="Jump to 00:10"');
-    expect(html).toContain('aria-label="Jump to 01:02:03"');
+    expect(html).toContain("+1");
     expect(html.indexOf("after")).toBeLessThan(html.indexOf("<button"));
     expect(html).toContain("<strong");
     expect(html).toContain("&lt;script&gt;");

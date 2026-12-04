@@ -73,39 +73,11 @@
     </button>
   </div>
 
-  <!-- Running -->
-  <div
+  <AudioJobProgress
     v-else-if="store.isRunning"
-    class="flex-1 flex flex-col items-center justify-center p-8 gap-4"
-  >
-    <Loader2 class="w-6 h-6 text-accent animate-spin" />
-    <div class="w-full">
-      <div
-        class="flex items-center justify-between text-[11px] text-fg/60 mb-1.5"
-      >
-        <span>{{ stageLabel }}</span>
-        <span v-if="store.progress >= 0" class="font-mono">{{
-          percentLabel
-        }}</span>
-      </div>
-      <div class="h-1 rounded-full bg-fg/10 overflow-hidden">
-        <div
-          class="h-full bg-blue-500 transition-[width] duration-300"
-          :class="{ 'animate-pulse w-1/3': store.progress < 0 }"
-          :style="store.progress >= 0 ? { width: percentLabel } : undefined"
-        />
-      </div>
-    </div>
-    <p class="text-[11px] text-fg/35 text-center">
-      {{ t('transcript.runningNote') }}
-    </p>
-    <button
-      class="px-3 py-1.5 rounded-lg bg-fg/[0.07] hover:bg-fg/[0.12] text-fg/80 text-xs transition-colors"
-      @click="store.cancel()"
-    >
-      {{ t('transcript.cancel') }}
-    </button>
-  </div>
+    :stage="store.stage"
+    @cancel="store.cancel()"
+  />
 
   <!-- Empty: offer to generate -->
   <div
@@ -286,6 +258,7 @@
 </template>
 
 <script setup lang="ts">
+import AudioJobProgress from './AudioJobProgress.vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import {
   FileText,
@@ -346,15 +319,6 @@ const downloadPercent = computed(() => {
   if (store.downloadTotal <= 0) return '0%';
   return `${Math.round((store.downloaded / store.downloadTotal) * 100)}%`;
 });
-
-const stageLabel = computed(() =>
-  store.stage === 'extracting'
-    ? t('transcript.extracting')
-    : t('transcript.transcribing'),
-);
-const percentLabel = computed(
-  () => `${Math.round(Math.max(0, store.progress) * 100)}%`,
-);
 
 const visibleSegments = computed(() => {
   const segments = store.transcript?.segments ?? [];

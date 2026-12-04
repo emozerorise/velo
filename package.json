@@ -8,6 +8,7 @@
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "icons": "node scripts/build-app-icons.mjs",
     "typecheck": "vue-tsc --noEmit",
     "version:check": "node scripts/version.mjs",
     "release": "node scripts/version.mjs",

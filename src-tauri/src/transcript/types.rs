@@ -32,6 +32,7 @@ pub struct TranscriptProgress {
     pub stage: String,
     /// 0.0..1.0, or -1.0 when the stage cannot report a fraction.
     pub progress: f64,
+    pub cloud: Option<super::cloud::CloudSource>,
 }
 
 /// What the engine has to work with. whisper itself is compiled into the

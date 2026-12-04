@@ -10,6 +10,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const view = ref<WorkspaceView>('summary');
   const mode = ref<WorkspaceMode>('reading');
   const chatOpen = ref(false);
+  // An inline invitation should not scroll the reader until they select Chat.
+  const chatInline = ref(false);
   const playerOpen = ref(false);
   const viewportError = ref(false);
   const compact = ref(false);
@@ -25,8 +27,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function toggleTranscript() {
     view.value = view.value === 'summary' ? 'transcript' : 'summary';
   }
+  function showSummaryChat() {
+    chatOpen.value = true;
+    chatInline.value = true;
+  }
   function toggleChat() {
-    if (view.value === 'transcript' || !chatVisible.value) {
+    const inline = chatInline.value;
+    chatInline.value = false;
+    if (inline || view.value === 'transcript' || !chatVisible.value) {
       view.value = 'summary';
       chatOpen.value = true;
       if (compact.value) playerOpen.value = false;
@@ -45,18 +53,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     view.value = 'summary';
     mode.value = 'reading';
     chatOpen.value = false;
+    chatInline.value = false;
     playerOpen.value = false;
     viewportError.value = false;
   }
   function closeTool(tool: WorkspaceTool) {
     if (tool === 'transcript') view.value = 'summary';
-    if (tool === 'chat') chatOpen.value = false;
+    if (tool === 'chat') {
+      chatOpen.value = false;
+      chatInline.value = false;
+    }
     if (tool === 'player') playerOpen.value = false;
   }
   return {
     view,
     mode,
     chatOpen,
+    chatInline,
+    showSummaryChat,
     playerOpen,
     viewportError,
     compact,

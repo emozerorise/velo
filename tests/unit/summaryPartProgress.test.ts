@@ -58,3 +58,28 @@ it.each(['en', 'th'])('localizes bounded failures without claiming a previous re
     store.summary = null;
   }
 });
+
+it('measures only completed excerpts and resets timing when the gateway splits again', async () => {
+  const store = useSummaryStore();
+  await store.initListeners();
+  const now = vi.spyOn(performance, 'now');
+  const report = (stage: ChainStage, done: number, total: number) =>
+    handlers.get('velo://summary-progress')!({payload: {path: previous.path, stage, done, total}});
+  try {
+    now.mockReturnValue(100);
+    report('writing_parts', 0, 4);
+    now.mockReturnValue(10100);
+    report('writing_parts', 1, 4);
+    expect(store.measuredProgress).toBe(.25);
+    expect(store.estimate?.seconds).toBe(30);
+    report('writing_parts', 1, 5);
+    expect(store.measuredProgress).toBe(.2);
+    expect(store.estimate).toBeNull();
+    report('assembling_summary', 0, 1);
+    expect(store.measuredProgress).toBe(-1);
+    expect(store.estimate).toBeNull();
+  } finally {
+    now.mockRestore();
+    store.cleanupListeners();
+  }
+});

@@ -12,6 +12,7 @@ pub mod credentials;
 mod evidence;
 pub mod evidence_pipeline;
 mod generation;
+mod names;
 mod parts;
 pub mod pipeline;
 pub mod prompt;

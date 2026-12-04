@@ -189,3 +189,48 @@ it("shows the initialized GPU name and clears it on CPU fallback", async () => {
   expect(await render()).not.toContain("NVIDIA GeForce RTX");
   store.cleanupListeners();
 });
+
+it("tracks cloud availability only for the active extraction and clears it on transition", async () => {
+  const store = useTranscriptStore();
+  await store.initListeners();
+  const send = (file: string, stage: string, cloud?: object) =>
+    handlers.get("velo://transcript-progress")!({ payload: { path: file, stage, progress: .47, cloud } });
+  const cloud = { provider: "Google Drive", partial: true };
+  send(path, "extracting", cloud);
+  expect(store.cloud).toEqual(cloud);
+  send("/other", "extracting");
+  expect(store.cloud).toEqual(cloud);
+  send(path, "transcribing");
+  expect(store.cloud).toBeNull();
+  store.cleanupListeners();
+});
+
+it("renders separate measured phases, cloud hints, confirmed Metal and an indeterminate summary", async () => {
+  const { default: Progress } = await import("@/components/transcript/AudioJobProgress.vue");
+  const { setLocale } = await import("@/composables/useI18n");
+  setLocale("en");
+  const store = useTranscriptStore();
+  store.cloud = { provider: "Google Drive", partial: true };
+  store.progress = .47;
+  const render = (stage: "extracting" | "transcribing" | "writing_summary", includeSummary = true) =>
+    renderToString(createSSRApp(Progress, { stage, includeSummary }).use(getActivePinia()!));
+  const html = await render("extracting");
+  expect(html).toContain("Reading from Google Drive");
+  expect(html).toContain("still online");
+  expect(html).toContain('aria-valuenow="47"');
+  expect(html.match(/role="progressbar"/g)).toHaveLength(3);
+  store.cloud.partial = false;
+  expect(await render("extracting", false)).not.toContain("still online");
+  expect((await render("extracting", false)).match(/role="progressbar"/g)).toHaveLength(2);
+  store.execution = { device: "gpu", gpu_name: null, fallback: null };
+  expect(await render("transcribing")).not.toContain("Metal");
+  store.execution.gpu_name = "Metal";
+  expect(await render("transcribing")).toContain("GPU (Metal)");
+  store.execution = { device: "cpu", fallback: "gpu_failed" };
+  expect(await render("transcribing")).toContain("CPU");
+  const summary = await render("writing_summary");
+  expect(summary.match(/aria-valuenow="100"/g)).toHaveLength(2);
+  expect(summary.match(/aria-valuenow=/g)).toHaveLength(2);
+  expect(summary).not.toContain("Google Drive");
+  setLocale("th");
+});

@@ -395,6 +395,44 @@ impl ThinkStripper {
 // Streaming
 // ---------------------------------------------------------------------------
 
+pub(super) fn igenco(base: &str) -> bool {
+    base.trim().trim_end_matches('/') == "https://llm-gateway.igenco.dev/v1"
+}
+
+fn input_limit(body: &str) -> bool {
+    fn matches_limit(message: &str) -> bool {
+        let text = message.to_ascii_lowercase();
+        text.contains("context_length_exceeded")
+            || text.contains("maximum context length")
+            || text.contains("input_too_long")
+            || (["input", "prompt", "request body", "payload"]
+                .iter()
+                .any(|s| text.contains(s))
+                && ["too long", "too large"].iter().any(|s| text.contains(s)))
+    }
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return matches_limit(body);
+    };
+    let error = value.get("error").unwrap_or(&value);
+    error.as_str().is_some_and(matches_limit)
+        || ["code", "type", "message", "detail"]
+            .iter()
+            .filter_map(|key| error.get(key)?.as_str())
+            .any(matches_limit)
+}
+
+// Never log or return provider bodies, which can echo private transcript text.
+async fn rejected_input(mut response: reqwest::Response) -> bool {
+    let mut bytes = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if bytes.len() + chunk.len() > 16 * 1024 {
+            return false;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    input_limit(&String::from_utf8_lossy(&bytes))
+}
+
 fn client(timeout: Duration) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(timeout)
@@ -525,7 +563,7 @@ pub async fn stream_chat(
         dialect.body(req),
         &req.model,
         CancelSignal::Legacy(cancel),
-        true,
+        &mut None,
         on_text,
         on_thinking,
     )
@@ -558,7 +596,7 @@ pub async fn stream_conversation(
         body,
         &req.model,
         CancelSignal::Conversation(cancel),
-        true,
+        &mut None,
         on_text,
         on_thinking,
     )
@@ -593,6 +631,55 @@ fn cancelled_error() -> VeloError {
     model_error(ModelErrorCode::Cancelled, "Cancelled")
 }
 
+fn retry_delay(status: u16, after: Option<&str>) -> Option<Duration> {
+    if !matches!(status, 408 | 429 | 500 | 502 | 503 | 504) {
+        return None;
+    }
+    let seconds = match after {
+        Some(value) => value.trim().parse::<u64>().ok()?,
+        None => 0,
+    };
+    (seconds <= 30).then(|| Duration::from_secs(seconds))
+}
+
+// Only buffered summaries can safely discard a partially received answer.
+// Retrying here keeps already validated excerpts and never replays chat deltas.
+pub(super) async fn buffered_summary(
+    dialect: &dyn ChatDialect,
+    base_url: &str,
+    key: Option<&str>,
+    req: &ChatRequest,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    let signal = CancelSignal::Legacy(cancel);
+    for attempt in 0..=2 {
+        let mut retry = None;
+        let result = stream_body(
+            dialect,
+            base_url,
+            key,
+            dialect.body(req),
+            &req.model,
+            CancelSignal::Legacy(cancel),
+            &mut retry,
+            |_| {},
+            || {},
+        )
+        .await;
+        let Some(delay) = retry.filter(|_| attempt < 2) else {
+            return result.map_err(legacy_error);
+        };
+        let delay = delay.max(Duration::from_secs(1 << attempt));
+        tracing::info!(attempt, ?delay, "retrying buffered gateway summary");
+        tokio::select! {
+            biased;
+            _=signal.cancelled()=>return Err(legacy_error(cancelled_error())),
+            _=tokio::time::sleep(delay)=>{}
+        }
+    }
+    unreachable!()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stream_body(
     dialect: &dyn ChatDialect,
@@ -601,7 +688,7 @@ async fn stream_body(
     body: Value,
     model: &str,
     cancel: CancelSignal<'_>,
-    strict: bool,
+    retry: &mut Option<Duration>,
     mut on_text: impl FnMut(&str),
     mut on_thinking: impl FnMut(),
 ) -> Result<String> {
@@ -612,13 +699,43 @@ async fn stream_body(
         request = request.bearer_auth(key);
     }
 
+    let mut network_error = |error: reqwest::Error| {
+        if !error.is_builder() && !error.is_redirect() {
+            *retry = Some(Duration::ZERO);
+        }
+        transport_error(error)
+    };
     let response = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err(cancelled_error()),
-        response = request.send() => response.map_err(transport_error)?,
+        response = request.send() => response.map_err(&mut network_error)?,
     };
     let status = response.status();
     if !status.is_success() {
+        *retry = retry_delay(
+            status.as_u16(),
+            response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()),
+        );
+        if matches!(cancel, CancelSignal::Legacy(_)) && igenco(base_url) {
+            let oversized = match status.as_u16() {
+                413 => true,
+                400 | 422 => tokio::select! {
+                    _ = cancel.cancelled() => return Err(cancelled_error()),
+                    limited = rejected_input(response) => limited,
+                },
+                _ => false,
+            };
+            if oversized {
+                tracing::debug!(
+                    status = status.as_u16(),
+                    "gateway rejected oversized summary input"
+                );
+                return Err(VeloError::Summary("summary_context_limit".into()));
+            }
+        }
         return Err(http_error(status, model));
     }
 
@@ -636,7 +753,7 @@ async fn stream_body(
         let eof = next.is_none();
         let bytes = next
             .transpose()
-            .map_err(transport_error)?
+            .map_err(&mut network_error)?
             .unwrap_or_default();
         // Split bytes before decoding: a packet can contain many lines, or
         // end inside a Thai character. Bounds apply to one accumulated line.
@@ -647,7 +764,7 @@ async fn stream_body(
             if cancel.is_cancelled() {
                 return Err(cancelled_error());
             }
-            if strict && buffer.len().saturating_add(piece.len()) > 256 * 1024 {
+            if buffer.len().saturating_add(piece.len()) > 256 * 1024 {
                 return Err(model_error(
                     ModelErrorCode::Context,
                     "The provider stream exceeded the line limit",
@@ -679,7 +796,7 @@ async fn stream_body(
                         None => text,
                     };
                     if !text.is_empty() {
-                        if strict && answer.len().saturating_add(text.len()) > 64 * 1024 {
+                        if answer.len().saturating_add(text.len()) > 64 * 1024 {
                             return Err(model_error(
                                 ModelErrorCode::Context,
                                 "The provider answer exceeded the output limit",
@@ -698,19 +815,38 @@ async fn stream_body(
             break;
         }
     }
-    if strict {
-        Err(model_error(
-            ModelErrorCode::Incomplete,
-            "The provider stream ended before completion",
-        ))
-    } else {
-        completed_answer(answer)
-    }
+    *retry = Some(Duration::ZERO);
+    Err(model_error(
+        ModelErrorCode::Incomplete,
+        "The provider stream ended before completion",
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_input_limits_trigger_smaller_packets() {
+        for body in [
+            r#"{"error":{"message":"Input is too long (80000)","type":"invalid_request_error"}}"#,
+            r#"{"error":{"code":"context_length_exceeded"}}"#,
+            "Request body too large",
+            "This model's maximum context length is 8192 tokens",
+        ] {
+            assert!(input_limit(body), "{body}");
+        }
+        for body in [
+            "",
+            "Invalid request",
+            "Output is too long",
+            "Input contains an unsupported parameter",
+            "Rate limit exceeded",
+            r#"{"error":{"message":"Invalid model"},"input":"input too long"}"#,
+        ] {
+            assert!(!input_limit(body), "{body}");
+        }
+    }
 
     #[test]
     fn custom_gateway_uses_openai_routes_and_enables_chat() {
@@ -860,5 +996,20 @@ mod tests {
         let mut stripper = ThinkStripper::default();
         let out = stripper.push("just an answer with < and > in it");
         assert_eq!(out, "just an answer with < and > in it");
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    #[test]
+    fn retry_only_temporary_failures_with_bounded_wait() {
+        for status in [408, 429, 500, 502, 503, 504] {
+            assert_eq!(retry_delay(status, Some("3")), Some(Duration::from_secs(3)));
+        }
+        for status in [400, 401, 403, 413, 422] {
+            assert_eq!(retry_delay(status, None), None);
+        }
+        assert_eq!(retry_delay(429, Some("600")), None);
     }
 }

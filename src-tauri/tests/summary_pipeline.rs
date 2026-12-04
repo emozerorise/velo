@@ -186,7 +186,9 @@ async fn summary_formats_reach_each_provider_in_single_map_and_reduce_passes() {
                     assert!(!user.contains("headings you were given"));
                 } else {
                     match format {
-                        SummaryFormat::Meeting => assert!(system.contains("## Decisions")),
+                        SummaryFormat::Meeting => {
+                            assert!(system.contains("Choose headings and their order"))
+                        }
                         SummaryFormat::KeyPoints => {
                             assert!(system.contains("## Key points"));
                             assert!(!system.contains("## Decisions"));

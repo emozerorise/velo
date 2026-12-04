@@ -35,6 +35,61 @@ vi.mock("@/services/chatService", () => ({
 }));
 let chatEvents: Map<string, (event: TauriEvent<unknown>) => void>;
 describe("inline chat handlers", () => {
+  it("opens cached summaries in place and respects closing chat after a failed regeneration", async () => {
+    const summaries = useSummaryStore();
+    const workspace = useWorkspaceStore();
+    useTranscriptStore().isPanelOpen = true;
+    useTranscriptStore().transcript = {
+      path: "/clip.wav", model: "cached", language: "en", prompt: "", created_at: 0,
+      segments: [{start: 0, end: 60, text: "Source"}],
+    };
+    summaries.summary = {
+      path: "/clip.wav", model: "test", language: "en", markdown: "- [x] Review",
+      created_at: 1, source_segments: 1,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    expect(workspace.chatVisible).toBe(true);
+    expect(workspace.chatInline).toBe(true);
+    workspace.closeTool("chat");
+    summaries.stage = "checking_references";
+    await nextTick();
+    summaries.stage = null;
+    await nextTick();
+    expect(workspace.chatVisible).toBe(false);
+    view.unmount();
+  });
+
+  it("shows chat after success without jumping past the summary or sending a draft", async () => {
+    const scroll = vi.spyOn(TestNode.prototype, "scrollIntoView");
+    const workspace = useWorkspaceStore();
+    const summaries = useSummaryStore();
+    useTranscriptStore().isPanelOpen = true;
+    useTranscriptStore().transcript = {path: "/clip.wav", model: "cached", language: "en", prompt: "", created_at: 0, segments: [{start: 0, end: 60, text: "Source"}]};
+    useChatStore().setDraft("Keep this");
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    summaries.stage = "checking_references";
+    await nextTick();
+    scroll.mockClear();
+    summaries.summary = {path: "/clip.wav", model: "test", language: "en", markdown: "- [ ] Review", created_at: 1, source_segments: 1};
+    summaries.stage = null;
+    await nextTick();
+    await nextTick();
+    expect(workspace.chatVisible).toBe(true);
+    expect(view.nodes().find(n => n.props.id === "workspace-chat")!.style.display).not.toBe("none");
+    expect(scroll).not.toHaveBeenCalled();
+    expect(useChatStore().draft).toBe("Keep this");
+    expect(chatService.send).not.toHaveBeenCalled();
+    workspace.toggleChat();
+    await nextTick();
+    await nextTick();
+    expect(scroll).toHaveBeenCalled();
+    workspace.closeTool("chat");
+    expect(workspace.chatVisible).toBe(false);
+    scroll.mockRestore();
+    view.unmount();
+  });
+
   it("folds old chat during regeneration and keeps its draft until explicitly reopened", async () => {
     useTranscriptStore().isPanelOpen = true;
     useTranscriptStore().transcript = {path: "/clip.wav", model: "cached", language: "en", prompt: "", created_at: 0, segments: [{start: 0, end: 60, text: "Source"}]};

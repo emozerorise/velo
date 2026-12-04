@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import SummaryTab from "@/components/transcript/SummaryTab.vue";
+import { usePlayerStore } from "@/stores/playerStore";
+import { useSummaryStore } from "@/stores/summaryStore";
+import { useTranscriptStore } from "@/stores/transcriptStore";
 import SummaryPromptEditor from "@/components/transcript/SummaryPromptEditor.vue";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { setLocale } from "@/composables/useI18n";
@@ -12,6 +16,65 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 describe("summary format editor controls", () => {
+  it("keeps the two start actions separate and lets the format open without starting a job", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    usePlayerStore().mediaInfo = {
+      path: "/meeting.mp4", file_name: "meeting.mp4", duration: 60, width: 0, height: 0,
+      video_codec: null, audio_codec: "aac", fps: 0, hwdec_current: null,
+    };
+    const summarise = vi.spyOn(useSummaryStore(), "transcribeAndSummarise").mockResolvedValue();
+    const transcribe = vi.spyOn(useTranscriptStore(), "generate").mockResolvedValue();
+    const view = mountView(SummaryTab, {}, getActivePinia()!);
+    view.find("mode-transcript").trigger("click");
+    await nextTick();
+    expect(view.find("mode-transcript").props["aria-pressed"]).toBe(true);
+    expect(view.nodes().some(n => n.props["data-testid"] === "choose-summary-model")).toBe(false);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(summarise).not.toHaveBeenCalled();
+    view.find("start-transcript").trigger("click");
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(summarise).not.toHaveBeenCalled();
+    view.find("mode-summary").trigger("click");
+    await nextTick();
+    view.find("start-summary").trigger("click");
+    expect(summarise).toHaveBeenCalledOnce();
+    view.find("choose-summary-format").trigger("click");
+    await nextTick();
+    expect(view.nodes().some(node => node.props.name === "summary-format")).toBe(true);
+    expect(summarise).toHaveBeenCalledOnce();
+    expect(transcribe).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it("loads models inline and keeps the previous selection until persistence succeeds", async () => {
+    usePlayerStore().mediaInfo = {
+      path: "/meeting.mp4", file_name: "meeting.mp4", duration: 60, width: 0, height: 0,
+      video_codec: null, audio_codec: "aac", fps: 0, hwdec_current: null,
+    };
+    const view = mountView(SummaryTab, {}, getActivePinia()!);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const openSettings = vi.spyOn(useSettingsStore(), "openSettings");
+    vi.mocked(invoke).mockResolvedValueOnce(["terra", "luna", "luna"]);
+    view.find("choose-summary-model").trigger("click");
+    await vi.waitFor(() => expect(view.find("model-luna")).toBeTruthy());
+    expect(openSettings).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("summary_probe");
+    expect(view.nodes().filter(n => n.props["data-testid"] === "model-luna")).toHaveLength(1);
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("write failed"));
+    const previous = useSettingsStore().settings.summary.model;
+    view.find("model-luna").trigger("click");
+    await vi.waitFor(() => expect(view.find("model-error")).toBeTruthy());
+    expect(useSettingsStore().settings.summary.model).toBe(previous);
+    view.find("model-luna").trigger("click");
+    await vi.waitFor(() => expect(useSettingsStore().settings.summary.model).toBe("luna"));
+    expect(invoke).toHaveBeenCalledWith("settings_save", {
+      settings: expect.objectContaining({ summary: expect.objectContaining({ model: "luna" }) }),
+    });
+    expect(view.find("choose-summary-model").props["aria-expanded"]).toBe(false);
+    expect(invoke).toHaveBeenCalledWith("summary_status");
+    view.unmount();
+  });
+
   it.each([false, true])(
     "focuses format selection on normal open, but the draft when reviewing a chat proposal (%s)",
     async (proposal) => {
@@ -118,6 +181,9 @@ describe("summary format editor controls", () => {
 
   it("selects detail independently without replacing text or saving until explicitly submitted", async () => {
     const settings = useSettingsStore();
+    expect(settings.settings.summary.format).toBe("meeting");
+    expect(settings.settings.summary.meeting_detail).toBe("detailed");
+    settings.settings.summary.meeting_detail = "standard";
     settings.settings.summary.instructions = "Keep these personal instructions";
     const view = mountView(
       SummaryPromptEditor,

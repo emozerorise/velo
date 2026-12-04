@@ -103,7 +103,7 @@
           }}
         </h1>
       </div>
-      <TranscriptionDeviceStatus />
+      <TranscriptionDeviceStatus v-if="!store.isRunning && !summaries.chained" />
       <!-- Visibility changes must not discard reader search, scroll or drafts. -->
       <div
         v-show="workspace.view === 'transcript'"
@@ -145,6 +145,7 @@
                 v-show="workspace.chatVisible && !chatFolded && !!player.mediaInfo"
                 :visible="workspace.chatVisible && !chatFolded && !!player.mediaInfo"
                 :scroll-element="scrollElement"
+                :inline-only="workspace.chatInline"
                 @close="closeChat"
                 @transcript="workspace.view = 'transcript'"
                 @keydown.esc.stop="closeTool('chat', $event)"
@@ -192,7 +193,15 @@ watch(() => player.mediaInfo?.path, () => {
   chatFolded.value = false;
   historyContext.value = false;
 });
-watch(() => workspace.chatVisible, (visible) => {
+// A fresh result (including a cached one) opens the conversation in place.
+// Ending a cancelled or failed job leaves the previous conversation alone.
+watch(() => summaries.summary, (result) => {
+  if (!result?.markdown || result.path !== player.mediaInfo?.path || summaries.isRunning) return;
+  historyContext.value = false;
+  chatFolded.value = false;
+  workspace.showSummaryChat();
+}, { immediate: true });
+watch(() => workspace.chatVisible && !workspace.chatInline, (visible) => {
   if (visible) chatFolded.value = false;
 });
 // Keep the mounted chat and draft intact while a new summary takes focus.
@@ -226,7 +235,7 @@ function closeChat() {
 }
 function focusWelcome() {
   workspace.view = 'summary';
-  workspace.chatOpen = false;
+  workspace.closeTool('chat');
   workspace.playerOpen = false;
   welcomeAnnouncement.value = '';
   void nextTick(() => {

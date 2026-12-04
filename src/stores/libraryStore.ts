@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { libraryService } from '@/services/libraryService';
+import { usePlaylistStore } from './playlistStore';
 import { baseName, emptyLibrary, type LibraryMutation, type LibraryData, type LibrarySort } from '@/types/library';
 
 export const useLibraryStore = defineStore('library', () => {
@@ -31,7 +32,12 @@ export const useLibraryStore = defineStore('library', () => {
       await ready;
       if (!writesEnabled.value) return false;
       try {
-        snapshot.value = await libraryService.mutate(snapshot.value.revision, typeof mutation === 'function' ? mutation(snapshot.value) : mutation);
+        const edit = typeof mutation === 'function' ? mutation(snapshot.value) : mutation;
+        const removed = edit.type === 'remove_recording'
+          ? snapshot.value.recordings.find(item => item.id === edit.id)?.path
+          : undefined;
+        snapshot.value = await libraryService.mutate(snapshot.value.revision, edit);
+        if (removed) usePlaylistStore().forgetRecording(removed);
         error.value = ''; return true;
       } catch (e) {
         if (e && typeof e === 'object' && 'kind' in e && e.kind === 'conflict') await load();

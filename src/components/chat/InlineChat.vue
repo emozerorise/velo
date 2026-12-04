@@ -177,6 +177,7 @@ import { useI18n } from '@/composables/useI18n';
 import { providerHost } from '@/utils/providerLocation';
 const props = defineProps<{
   visible: boolean;
+  inlineOnly?: boolean;
   scrollElement?: HTMLElement | null;
 }>();
 const emit = defineEmits<{
@@ -195,7 +196,6 @@ const heading = ref<HTMLElement | null>(null);
 const composer = ref<InstanceType<typeof ChatComposer> | null>(null);
 const unread = ref(false);
 let atBottom = true;
-const opened = new Set<string>();
 const starters = [
   { id: 'actions', label: 'chat.starterActions', prompt: 'chat.askActions' },
   { id: 'unclear', label: 'chat.starterUnclear', prompt: 'chat.askUnclear' },
@@ -243,11 +243,11 @@ onScopeDispose(() =>
   props.scrollElement?.removeEventListener('scroll', measure),
 );
 watch(
-  () => [props.visible, chat.path] as const,
+  () => [props.visible && !props.inlineOnly, chat.path] as const,
   async ([visible, path]) => {
-    if (!visible || !path || opened.has(path)) return;
-    opened.add(path);
+    if (!visible || !path) return;
     await nextTick();
+    if (!props.visible || props.inlineOnly || chat.path !== path) return;
     heading.value?.scrollIntoView({ block: 'start' });
   },
   { immediate: true },
@@ -259,7 +259,7 @@ const lastUpdate = computed(() => {
 watch(lastUpdate, async () => {
   const follow = atBottom;
   await nextTick();
-  if (!props.visible) return;
+  if (!props.visible || !chat.messages.length) return;
   if (follow) latest();
   else unread.value = true;
 });

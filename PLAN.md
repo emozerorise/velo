@@ -563,8 +563,9 @@ The current playback queue lives in Pinia (`playlistStore`); it is transient.
 The reading sidebar now browses a separate Rust-backed project library. Naming,
 grouping, pinning, searching and sorting library entries do not reorder the queue
 or rename media files. Selecting an entry adds it to the queue if necessary and
-plays by original path. Removing it from the library does not stop playback or
-delete its queue entry, media, transcript or summary.
+plays by original path. A confirmed removal also drops that queue entry. If
+it is the open recording, playback stops and the reader returns to the welcome
+screen. The media, transcript and summary remain on disk.
 
 `storage/library` owns version1 `library.json` in Tauri's actual `app_data_dir`
 (bundle-identifier scoped, including isolated Previews). It stores stable IDs,

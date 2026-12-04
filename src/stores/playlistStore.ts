@@ -53,8 +53,8 @@ export const usePlaylistStore = defineStore('playlist', () => {
 
   function addFiles(paths: string[]) {
     ensureFiles(paths);
-    if (currentIndex.value === -1 && items.value.length > 0) {
-      playIndex(0);
+    if (currentIndex.value === -1 && paths.length > 0) {
+      playIndex(items.value.findIndex(item => item.path === paths[0]));
     }
   }
 
@@ -77,6 +77,16 @@ export const usePlaylistStore = defineStore('playlist', () => {
     if (currentIndex.value >= items.value.length) {
       currentIndex.value = items.value.length - 1;
     }
+  }
+
+  function forgetRecording(path: string) {
+    const index = items.value.findIndex(item => item.path === path);
+    if (index >= 0) {
+      items.value.splice(index, 1);
+      if (currentIndex.value === index) currentIndex.value = -1;
+      else if (index < currentIndex.value) currentIndex.value--;
+    }
+    usePlayerStore().closeIfCurrent(path);
   }
 
   function clear() {
@@ -150,6 +160,7 @@ export const usePlaylistStore = defineStore('playlist', () => {
     ensureFiles,
     addDirectory,
     removeItem,
+    forgetRecording,
     clear,
     playIndex,
     next,

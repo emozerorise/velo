@@ -24,6 +24,8 @@ fn organizational_label(line: &str) -> Option<&str> {
         "งานที่ต้องทำ",
         "เรื่องที่ยังค้าง",
         "งานที่ตกลงแล้ว",
+        "คำขอที่ระบุชัด",
+        "งานต่อเนื่องที่อนุมานจากการหารือ",
         "ข้อเสนอ",
         "ข้อเสนอแนะ",
         "Overview",
@@ -33,6 +35,8 @@ fn organizational_label(line: &str) -> Option<&str> {
         "Action items",
         "Open questions",
         "Agreed tasks",
+        "Explicit requests",
+        "Derived tasks",
         "Proposals",
         "Suggestions",
     ];
@@ -42,20 +46,33 @@ fn organizational_label(line: &str) -> Option<&str> {
         .then_some(text)
 }
 
+fn table_separator(line: &str) -> bool {
+    let cells = line.trim().trim_matches('|');
+    cells.contains('|')
+        && cells.split('|').all(|cell| {
+            let rule = cell.trim().trim_matches(':');
+            !rule.is_empty() && rule.bytes().all(|b| b == b'-')
+        })
+}
+
 /// Share the exact units used for citation coverage and semantic auditing.
 pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut result = Vec::new();
     let mut headings: Vec<(usize, &str)> = Vec::new();
     let mut text = String::new();
-    for line in markdown.lines().chain(std::iter::once("")) {
+    let mut lines = markdown.lines().chain(std::iter::once("")).peekable();
+    let mut in_table = false;
+    while let Some(line) = lines.next() {
         let line = line.trim();
+        let table_header =
+            line.contains('|') && lines.peek().is_some_and(|next| table_separator(next));
         let bullet = line.starts_with(['-', '*', '+'])
             || line
                 .split_once(". ")
                 .is_some_and(|(n, _)| n.parse::<u32>().is_ok());
         let label = organizational_label(line);
         let heading = line.starts_with('#') || label.is_some();
-        if (line.is_empty() || heading || bullet) && !text.is_empty() {
+        if (line.is_empty() || heading || bullet || table_header || in_table) && !text.is_empty() {
             result.push(Block {
                 id: result.len() + 1,
                 section: headings
@@ -67,6 +84,12 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
             });
             text.clear();
         }
+        if table_header {
+            lines.next();
+            in_table = true;
+            continue;
+        }
+        in_table = in_table && line.contains('|');
         if heading {
             let level = if label.is_some() {
                 3
@@ -229,12 +252,32 @@ pub fn compact_references(markdown: &str) -> String {
     result
 }
 
+// The validated timeline is sorted. Only neighbouring rows can make a
+// whole-second label ambiguous. Keep the original decimal without rounding.
+fn clock_at(segments: &[TranscriptSegment], index: usize) -> String {
+    let start = segments[index].start;
+    let clock = chunk::stamp(start);
+    let same_second = |row: &TranscriptSegment| row.start.floor() == start.floor();
+    if index
+        .checked_sub(1)
+        .and_then(|i| segments.get(i))
+        .is_some_and(same_second)
+        || segments.get(index + 1).is_some_and(same_second)
+    {
+        let decimal = start.to_string();
+        let fraction = decimal.split_once('.').map_or("0", |(_, digits)| digits);
+        format!("{clock}.{fraction}")
+    } else {
+        clock
+    }
+}
+
 /// Lookup, not rounding or similarity: only an existing source ID can become a clock label.
 pub fn render_references(markdown: &str, segments: &[TranscriptSegment]) -> String {
     let times: BTreeMap<_, _> = segments
         .iter()
         .enumerate()
-        .map(|(index, segment)| (chunk::source_id(index), chunk::stamp(segment.start)))
+        .map(|(index, _)| (chunk::source_id(index), clock_at(segments, index)))
         .collect();
     let mut rendered = String::new();
     let mut rest = markdown;
@@ -263,12 +306,28 @@ pub(crate) fn source_clock(id: &str, segments: &[TranscriptSegment]) -> Option<S
     if chunk::source_id(index) != id {
         return None;
     }
-    Some(chunk::stamp(segments.get(index)?.start))
+    segments.get(index).map(|_| clock_at(segments, index))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn colliding_seconds_keep_the_exact_start_from_the_cited_row() {
+        let rows = [1944.38, 1944.54, 4920.0, 4920.62, 4921.27]
+            .into_iter()
+            .map(|start| TranscriptSegment {
+                start,
+                end: start + 1.,
+                text: String::new(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            render_references("[S000002] [S000001] [S000003] [S000004] [S000005]", &rows),
+            "[32:24.54] [32:24.38] [1:22:00.0] [1:22:00.62] [1:22:01]"
+        );
+        assert_eq!(source_clock("S000002", &rows).as_deref(), Some("32:24.54"));
+    }
     #[test]
     fn wire_compaction_preserves_claim_boundaries_order_and_every_reference() {
         let labels = BTreeSet::from(["S000001", "S000002", "S000003", "S000004"]);
@@ -315,11 +374,25 @@ mod tests {
     }
 
     #[test]
+    fn table_rows_need_independent_sources() {
+        let labels = BTreeSet::from(["S000001"]);
+        let table = "| Area | Work |\n| :--- | ---: |\n| A | Check [S000001] |";
+        assert!(validate(table, &labels).is_ok());
+        assert!(validate(&format!("{table}\n| B | Missing |"), &labels).is_err());
+        assert!(validate(&format!("Uncited claim\n{table}"), &labels).is_err());
+        assert!(validate("| A | B |\n| --- | --- |", &labels).is_err());
+    }
+
+    #[test]
     fn organizational_labels_need_no_fabricated_reference_but_claims_still_do() {
         let labels = BTreeSet::from(["S000001"]);
         for heading in [
             "- งานที่ตกลงแล้ว",
             "**ข้อเสนอ**",
+            "**คำขอที่ระบุชัด**",
+            "**งานต่อเนื่องที่อนุมานจากการหารือ**",
+            "**Explicit requests**",
+            "**Derived tasks**",
             "- **Action items:**",
             "ประเด็นสำคัญ:",
         ] {
@@ -335,6 +408,7 @@ mod tests {
         for prose in [
             "- Agreed to release tomorrow",
             "**ผู้รับผิดชอบคือสมชาย**",
+            "**คำขอที่ระบุชัด: เพิ่มรายงาน**",
             "งานที่ตกลงแล้ว: เพิ่มระบบใหม่",
             "- ผู้รับผิดชอบ: ไม่ระบุ",
         ] {

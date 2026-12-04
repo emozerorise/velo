@@ -11,6 +11,12 @@ export class TestNode extends EventTarget {
   scrollTop = 0;
   scrollHeight = 0;
   clientHeight = 0;
+  // Vue applies transition classes when a mounted view opens a modal.
+  private transitionClasses = new Set<string>();
+  classList = {
+    add: (name: string) => this.transitionClasses.add(name),
+    remove: (name: string) => this.transitionClasses.delete(name),
+  };
   focusCount = 0;
   focus() {
     this.focusCount++;

@@ -19,6 +19,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 describe('reading workspace compatibility', () => {
+  it('exposes the vector wordmark as one accessible brand name', async () => {
+    const html = await renderToString(createSSRApp(ReadingSidebar, { open: true }).use(getActivePinia()!));
+    expect(html).toContain('role="img" aria-label="Velo"');
+  });
   it('exposes file and folder help labels for the compact import controls', async () => {
     const html = await renderToString(createSSRApp(ReadingSidebar, { open: true }).use(getActivePinia()!));
     expect(html).toContain('title="Open file"');

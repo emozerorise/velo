@@ -1,11 +1,10 @@
 /** Turns the model's Markdown into nodes the panel renders as real elements.
  *
  *  Only the small subset the prompt asks for is understood -- headings,
- *  bullets, bold, and `[mm:ss]` citations. Rendering nodes instead of HTML
+ *  tables, tasks, bullets, bold, and timestamp citations. Rendering nodes instead of HTML
  *  keeps model output out of `v-html`, and the citations become the buttons
  *  that make a summary a way to navigate the recording. */
 
-import type { MeetingDetail, SummaryFormat } from '@/types/settings';
 import type { TranscriptSegment } from '@/types/transcript';
 
 export type InlinePart =
@@ -15,7 +14,8 @@ export type InlinePart =
 
 export type SummaryNode =
   | { type: 'heading'; text: string; level: number }
-  | { type: 'bullet'; parts: InlinePart[]; depth: number }
+  | { type: 'bullet'; parts: InlinePart[]; depth: number; task?: { line: number; checked: boolean } }
+  | { type: 'table'; headers: string[]; rows: InlinePart[][][] }
   | { type: 'paragraph'; parts: InlinePart[] };
 
 export type SummarySection = {
@@ -31,6 +31,8 @@ export function summaryForCopy(
   markdown: string,
   showTimestamps: boolean,
 ): string {
+  // Read old checklist summaries as prose without rewriting saved files.
+  markdown = markdown.split('\n').map(line => line.replace(taskMarker, '$1')).join('\n');
   return showTimestamps
     ? markdown
     : markdown.replace(new RegExp(`[ \\t]*${STAMP.source}`, 'g'), (match, ...args: unknown[]) => {
@@ -51,9 +53,7 @@ function literalText(text: string): string {
 
 export function groupSummarySections(
   markdown: string,
-  format: SummaryFormat = 'meeting',
   sources?: TranscriptSegment[],
-  meetingDetail: MeetingDetail = 'standard',
 ): SummarySection[] {
   const kinds: Record<string, SummarySection['kind']> = {
     overview: 'overview',
@@ -71,7 +71,7 @@ export function groupSummarySections(
   let sectionLevel = 0;
   for (const node of parseSummary(markdown, sources)) {
     if (node.type === 'heading') {
-      // Outcome sorting must not detach nested task labels from their parent.
+      // Keep nested labels and tasks with the topic that introduces them.
       if (sectionLevel > 0 && node.level > sectionLevel) {
         sections[sections.length - 1].nodes.push({
           type: 'subheading',
@@ -95,25 +95,18 @@ export function groupSummarySections(
       sections[sections.length - 1].nodes.push(node);
     }
   }
-  // Only presentation changes: copying and caching keep the model's original Markdown.
-  const priority = (section: SummarySection): number => {
-    if (section.title === null) return -1;
-    return {
-      overview: 0,
-      decisions: 1,
-      actions: 2,
-      topics: 3,
-      questions: 4,
-      other: 5,
-    }[section.kind];
-  };
-  return format === 'meeting' && meetingDetail !== 'detailed'
-    ? sections.sort((a, b) => priority(a) - priority(b))
-    : sections;
+  // Preserve the author's order and legacy icons. New topic titles can
+  // contain actionable work without a separate action-items heading.
+  for (const section of sections) {
+    if (section.nodes.some((node) => node.type === 'bullet' && node.task)) {
+      section.kind = 'actions';
+    }
+  }
+  return sections;
 }
 
-/** `[mm:ss]` or `[h:mm:ss]`, the two shapes the prompt asks for. */
-const STAMP = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g;
+/** The renderer adds a fractional suffix when several rows share a second. */
+const STAMP = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(\.\d+)?\]/g;
 const BOLD = /\*\*(.+?)\*\*/g;
 
 export function stampToSeconds(
@@ -152,6 +145,9 @@ export function parseInline(
     if (escapedAt(line, at)) continue;
     if (at > last) parts.push(...parseBold(line.slice(last, at)));
     const seconds = stampToSeconds(match[1], match[2], match[3]);
+    const fraction = match[4] ?? '';
+    // Parse once to preserve the exact decimal emitted by Rust.
+    const target = Number(`${seconds}${fraction}`);
     const canonical =
       seconds >= 3600
         ? `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
@@ -162,16 +158,16 @@ export function parseInline(
         Number.isFinite(segment.end) &&
         segment.start >= 0 &&
         segment.end >= segment.start &&
-        Math.floor(segment.start) === seconds,
+        (fraction ? segment.start === target : Math.floor(segment.start) === seconds),
     );
-    const source = matches?.length === 1 ? matches[0] : undefined;
+    const source = matches?.every(row => row.start === matches[0].start) ? matches[0] : undefined;
     // Never snap a legacy/invented label to the nearest segment or interval.
     // Undefined sources retain the standalone parser API; the reader always supplies a list.
-    if (sources === undefined || (match[0] === `[${canonical}]` && source)) {
+    if (sources === undefined || (match[0] === `[${canonical}${fraction}]` && source)) {
       parts.push({
         type: 'stamp',
         label: match[0].slice(1, -1),
-        seconds: source?.start ?? seconds,
+        seconds: source?.start ?? target,
       });
     } else {
       parts.push({ type: 'text', text: match[0] });
@@ -183,15 +179,48 @@ export function parseInline(
   return parts;
 }
 
+function tableCells(line: string): string[] {
+  return line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((cell) =>
+    cell.trim().replace(/\\\|/g, '|'),
+  );
+}
+
+const taskMarker = /^(\s*(?:[-*+]|\d+\.)\s+)(?:[-*+]\s+)?\[([ xX])\]\s+/;
+
 export function parseSummary(
   markdown: string,
   sources?: TranscriptSegment[],
 ): SummaryNode[] {
   const nodes: SummaryNode[] = [];
 
-  for (const raw of markdown.split('\n')) {
-    const line = raw.trimEnd();
+  const lines = markdown.split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trimEnd();
     if (line.trim() === '') continue;
+
+    if (line.includes('|') && lines[index + 1]?.includes('|')) {
+      const headers = tableCells(line);
+      const rules = tableCells(lines[index + 1]);
+      if (headers.length > 1 && headers.length === rules.length && rules.every((rule) => /^:?-+:?$/.test(rule))) {
+        const rows: InlinePart[][][] = [];
+        index++;
+        while (lines[index + 1]?.includes('|')) {
+          const cells = tableCells(lines[index + 1]);
+          if (cells.length !== headers.length) break;
+          rows.push(cells.map((cell) => parseInline(cell, sources)));
+          index++;
+        }
+        // Hiding timestamps can leave a dedicated source column completely empty.
+        const last = headers.length - 1;
+        if (/^(อ้างอิง|เวลาอ้างอิง|sources?|references?|timestamps?)$/i.test(headers[last])
+          && rows.every((row) => row[last].length === 0)) {
+          headers.pop();
+          for (const row of rows) row.pop();
+        }
+        nodes.push({ type: 'table', headers, rows });
+        continue;
+      }
+    }
 
     const heading = /^(#{1,6})\s+(.*)$/.exec(line.trim());
     if (heading) {
@@ -209,10 +238,12 @@ export function parseSummary(
     // Nested bullets keep their indentation, so sub-points stay sub-points.
     const bullet = /^(\s*)(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
     if (bullet) {
-      const body = bullet[2].trim();
+      const task = taskMarker.exec(line);
+      const body = (task ? line.slice(task[0].length) : bullet[2]).trim();
       if (body === '') continue;
       nodes.push({
         type: 'bullet',
+        ...(task && { task: { line: index, checked: task[2] !== ' ' } }),
         parts: parseInline(body, sources),
         depth: Math.min(Math.floor(bullet[1].length / 2), 2),
       });
