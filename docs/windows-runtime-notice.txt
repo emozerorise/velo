@@ -25,5 +25,5 @@ by hosted installer checks. WebView2 may need an Internet connection at first in
 Whisper models are downloaded separately on request. Fonts are bundled locally
 with their OFL notices. Velo Preview uses its own data and credential namespace,
 separate from Velo. Data is not automatically migrated between the two apps.
-Windows updates are downloaded and installed manually from the GitHub release;
-no automatic updater channel is enabled for Windows builds.
+Stable Windows builds can check for signed updates and install them on request.
+Velo Preview stays outside the stable update channel.

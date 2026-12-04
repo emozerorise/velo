@@ -84,7 +84,7 @@ reaching for one.
 - **Releases are not signed.** There is no Apple Developer account; the
   release notes tell users how to get past the first-launch warning. Do not
   propose signing as a fix.
-- **Windows installers use manual updates; macOS retains in-app updates.** Run
+- **Stable Windows and macOS builds use signed in-app updates.** Run
   `scripts/setup-windows.ps1` for pinned libmpv/Vulkan runtimes and the MSVC
   import library. Windows Preview CI links/tests and installs the NSIS build.
   Stable releases also smoke-test and ship the production NSIS installer.

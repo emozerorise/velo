@@ -4,7 +4,7 @@ name: Release
 # Runs on tag push; a manual run can retry an unfinished draft, not replace
 # signed artifacts that clients may already be downloading.
 #
-# Stable releases include a manual Windows installer and the macOS updater channel. Prereleases build isolated
+# Stable releases include signed Windows and macOS updates. Prereleases build isolated
 # Preview apps and a Windows installer, never updater archives or latest.json.
 on:
   push:
@@ -250,6 +250,8 @@ jobs:
   windows:
     needs: prepare
     uses: ./.github/workflows/windows-preview.yml
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ needs.prepare.outputs.preview == 'false' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
     with:
       ref: ${{ github.event.inputs.tag || github.ref }}
       preview: ${{ needs.prepare.outputs.preview == 'true' }}
@@ -311,6 +313,7 @@ jobs:
           (cd windows && sha256sum -c *.sha256)
           gh release upload "$TAG" windows/* --clobber
           stage=$(mktemp -d)
+          cp windows/*-setup.exe windows/*-setup.exe.sig "$stage/"
           gh release download "$TAG" --pattern '*.app.tar.gz' --pattern '*.app.tar.gz.sig' --dir "$stage"
           gh release view "$TAG" --json body --jq .body > "$stage/notes.txt"
           node scripts/update-manifest.mjs "$version" "$stage" "$stage/latest.json" "$stage/notes.txt"

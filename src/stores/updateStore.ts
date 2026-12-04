@@ -15,7 +15,8 @@ const DAY = 24 * 60 * 60 * 1000;
 
 export const useUpdateStore = defineStore('updates', () => {
   const settings = useSettingsStore();
-  const manualOnly = updateService.manualOnly;
+  const installsOnExit = updateService.installsOnExit;
+  const preview = ref(false);
   const transcripts = useTranscriptStore();
   const summary = useSummaryStore();
   const player = usePlayerStore();
@@ -52,7 +53,7 @@ export const useUpdateStore = defineStore('updates', () => {
   }
 
   async function checkForUpdates(manual = false) {
-    if (manualOnly) return;
+    if (preview.value) return;
     if (operating.value || ['downloaded', 'ready'].includes(phase.value)) return;
     const preferences = settings.settings.updates;
     const elapsed = Date.now() - preferences.last_checked_at;
@@ -99,10 +100,18 @@ export const useUpdateStore = defineStore('updates', () => {
         total.value = 0;
         await offer.download(onDownload, { timeout: 600_000 });
         phase.value = 'downloaded';
+        // NSIS exits the running app. Wait for an explicit install and restart.
+        if (installsOnExit) return;
       }
       // A long download gives the user time to start another meeting job.
       if (workBusy.value) return;
       phase.value = 'installing';
+      if (installsOnExit) {
+        await savePlayback();
+        if (workBusy.value) { phase.value = 'downloaded'; return; }
+        await offer.install({ restartAfterInstall: true });
+        return;
+      }
       await offer.install({ restartAfterInstall: false });
       phase.value = 'ready';
     } catch (e) {
@@ -113,21 +122,25 @@ export const useUpdateStore = defineStore('updates', () => {
     }
   }
 
+  async function savePlayback() {
+    const media = player.mediaInfo;
+    if (settings.settings.general.remember_playback_position && media && player.duration > 0) {
+      await settingsService.recordHistory({
+        path: media.path,
+        file_name: media.file_name,
+        last_position: resumePositionFor(player.currentTime, player.duration),
+        duration: player.duration,
+        last_played_timestamp: Math.floor(Date.now() / 1000),
+      });
+    }
+  }
+
   async function restart() {
     if (phase.value !== 'ready' || workBusy.value) return;
     phase.value = 'restarting';
     error.value = null;
     try {
-      const media = player.mediaInfo;
-      if (settings.settings.general.remember_playback_position && media && player.duration > 0) {
-        await settingsService.recordHistory({
-          path: media.path,
-          file_name: media.file_name,
-          last_position: resumePositionFor(player.currentTime, player.duration),
-          duration: player.duration,
-          last_played_timestamp: Math.floor(Date.now() / 1000),
-        });
-      }
+      await savePlayback();
       if (workBusy.value) { phase.value = 'ready'; return; }
       await updateService.relaunch();
     } catch (e) {
@@ -158,15 +171,17 @@ export const useUpdateStore = defineStore('updates', () => {
 
   async function start() {
     stop();
-    try { currentVersion.value = await updateService.currentVersion(); }
-    catch (e) { error.value = message(e); }
-    if (manualOnly) return;
+    try {
+      currentVersion.value = await updateService.currentVersion();
+      preview.value = await updateService.isPreview(currentVersion.value);
+    } catch (e) { error.value = message(e); }
+    if (preview.value) return;
     startupTimer = setTimeout(() => { void checkForUpdates(); }, 3000);
     interval = setInterval(() => { void checkForUpdates(); }, 60 * 60 * 1000);
   }
 
   return {
-    phase, currentVersion, version, notes, error, downloaded, total, dismissed, manualOnly,
+    phase, currentVersion, version, notes, error, downloaded, total, dismissed, preview, installsOnExit,
     workBusy, blocking, operating, noticeVisible, progress,
     start, stop, checkForUpdates, downloadAndInstall, restart, skipVersion,
   };

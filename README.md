@@ -70,19 +70,21 @@ Velo uses a **Layered Hybrid Architecture**: a native GPU rendering surface sits
 
 macOS disk images and the Windows x64 setup installer are attached to each
 [release](https://github.com/emozerorise/velo/releases). Both bundle libmpv.
-Windows may download WebView2 on first installation. Windows updates are manual:
-download the latest setup file, close Velo, and run the installer. Saved settings
-and library remain in place. Velo Preview uses separate data and credentials.
+Windows may download WebView2 on first installation. Windows users on
+0.10.0 or earlier must run an updater-enabled installer once. Velo Preview
+uses separate data and credentials and stays outside the stable update channel.
 
-On macOS, from **0.6.0**, Velo checks GitHub for updates at most once a day. An update
-notice lets you download and install it inside the app, then restart when
+Stable Windows x64 and macOS (since 0.6.0) check GitHub for updates at most
+once a day by default. On Windows, download the update and choose when to
+install it. The installer closes and reopens Velo. On macOS, install the
+update inside the app and restart when
 convenient. **Settings → Updates** also offers a manual check, release notes,
 skip-version and automatic-check preferences. Installation and restart wait
 for transcription, summarisation and model downloads to finish. Update
 archives are authenticated with an updater signature; this is separate from
 Apple code signing and does not remove the first-launch warning below.
 
-If you use an older version, install 0.6.0 (or later) from its DMG once to
+On older macOS builds, install 0.6.0 (or later) from its DMG once to
 enable in-app updates for subsequent releases. Run the app from Applications,
 not from a mounted disk image.
 
