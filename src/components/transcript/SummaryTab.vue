@@ -434,6 +434,7 @@ const displayError = computed(() => {
   const error = store.error ?? '';
   const boundedErrors = {
     summary_work_limit: 'summary.workLimit',
+    summary_gateway_invalid_sources: 'summary.gatewayInvalidSources',
     summary_review_unstable: 'summary.reviewUnstable',
     summary_review_invalid: 'summary.reviewInvalid',
     summary_layout_unsupported: 'summary.layoutUnsupportedParts',

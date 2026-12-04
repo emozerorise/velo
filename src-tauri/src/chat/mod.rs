@@ -33,6 +33,15 @@ pub fn validate_id(id: &str) -> ChatResult<()> {
     }
 }
 
+pub(crate) fn configured(settings: &SummarySettings) -> bool {
+    valid_base_url(&settings.base_url)
+        && !settings.model.trim().is_empty()
+        && matches!(
+            settings.provider.as_str(),
+            "ollama" | "openai" | "deepseek" | "custom" | "igenco"
+        )
+}
+
 fn prepare(input: &ChatInput) -> ChatResult<ChatContext> {
     validate_id(&input.request_id)?;
     if input.path.is_empty() {
@@ -41,13 +50,7 @@ fn prepare(input: &ChatInput) -> ChatResult<ChatContext> {
     if input.segments.is_empty() || input.segments.iter().all(|s| s.text.trim().is_empty()) {
         return Err(ChatFailure::new(ChatErrorCode::MissingTranscript));
     }
-    if !valid_base_url(&input.settings.base_url)
-        || input.settings.model.trim().is_empty()
-        || !matches!(
-            input.settings.provider.as_str(),
-            "ollama" | "openai" | "deepseek"
-        )
-    {
+    if !configured(&input.settings) {
         return Err(ChatFailure::new(ChatErrorCode::NotConfigured));
     }
     if input.settings.provider == "deepseek"

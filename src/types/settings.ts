@@ -43,7 +43,7 @@ export type MeetingDetail = 'standard' | 'detailed';
 export interface SummarySettings {
   format: SummaryFormat;
   meeting_detail: MeetingDetail;
-  /** 'ollama' | 'openai' | 'deepseek' — explicit transport, never inferred from the URL. */
+  /** 'ollama' | 'openai' | 'deepseek' | 'custom' | 'igenco' — explicit transport, never inferred from the URL. */
   provider: string;
   base_url: string;
   model: string;

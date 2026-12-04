@@ -334,6 +334,7 @@ export const en = {
   'summary.replacingParts': 'Rewriting affected parts from the source',
   'summary.assemblingParts': 'Combining excerpt summaries',
   'summary.workLimit': 'This recording needs more work than the safe request limit allows. No new summary was saved.',
+  'summary.gatewayInvalidSources': 'The gateway returned a summary with missing or invalid source references. No new summary was saved.',
   'summary.reviewUnstable': 'Source checks still found conflicting or missing conditions after revision. No new summary was saved. Review the transcript before retrying.',
   'summary.reviewInvalid': 'The AI returned an invalid source-check response. No new summary was saved. Please try again.',
   'summary.layoutUnsupportedParts': 'This prompt requests a strict total length or a layout that cannot be safely combined across parts. Try paragraphs, lists or named sections without a strict total quota. No new summary was saved.',
@@ -424,6 +425,8 @@ export const en = {
   'settings.aiProvider.ollama': 'Ollama (this machine)',
   'settings.aiProvider.openai': 'OpenAI-compatible',
   'settings.aiProvider.deepseek': 'DeepSeek',
+  'settings.aiProvider.custom': 'Custom (OpenAI-compatible)',
+  'settings.aiCustomHint': 'Enter your server’s base URL, including /v1 if required, and save its API key. Test to list models, or enter a model name manually.',
   'settings.aiDeepSeekHint':
     'Save your DeepSeek API key below, then test the connection to choose a model. Thinking is disabled for summaries.',
   'settings.aiBaseUrl': 'Server address',

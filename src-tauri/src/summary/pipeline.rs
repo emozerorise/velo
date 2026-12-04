@@ -10,6 +10,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+// A gateway answer with unusable references can be regenerated from smaller
+// source packets. Never guess a reference or feed a rejected answer forward.
+fn can_split(code: &str) -> bool {
+    matches!(
+        code,
+        "summary_output_limit" | "summary_gateway_invalid_sources"
+    )
+}
+
 pub async fn run(
     store: &SummaryStore,
     input: &JobInput,
@@ -17,7 +26,7 @@ pub async fn run(
     progress: impl Fn(&str, usize, usize),
 ) -> Result<Summary> {
     check_cancel(cancel)?;
-    let snapshot = SourceSnapshot::new(&input.segments)?;
+    let snapshot = SourceSnapshot::new(&input.segments, &input.settings.base_url)?;
     let mut resolved = input.clone();
     resolved.settings.language =
         prompt::resolve_language(&input.settings.language, &input.transcript_language);
@@ -28,9 +37,7 @@ pub async fn run(
         progress("writing_summary", 0, 1);
         match session.generate(&all.text, &all.labels, false, false).await {
             Ok(text) => Some(text),
-            Err(VeloError::Summary(code))
-                if code == "summary_output_limit" && snapshot.len() > 1 =>
-            {
+            Err(VeloError::Summary(code)) if can_split(&code) && snapshot.len() > 1 => {
                 direct_limited = true;
                 None
             }
@@ -69,7 +76,7 @@ pub async fn run(
                     notes.push(text);
                     index += 1;
                 }
-                Err(VeloError::Summary(code)) if code == "summary_output_limit" => {
+                Err(VeloError::Summary(code)) if can_split(&code) => {
                     let children =
                         parts::split(&snapshot, &pending[index], pending.len(), |packet| {
                             session.fits(&packet.text, true, false)
@@ -79,7 +86,7 @@ pub async fn run(
                 Err(error) => return Err(error),
             }
         }
-        parts::validate_coverage(&pending, snapshot.len())?;
+        parts::validate_coverage(&pending, &snapshot)?;
         progress("assembling_summary", 0, 1);
         // One combination, never a recursive reduction or an AI approval gate.
         match session
@@ -88,14 +95,12 @@ pub async fn run(
         {
             Ok(text) => text,
             Err(VeloError::Summary(code))
-                if matches!(
-                    code.as_str(),
-                    "summary_context_limit" | "summary_output_limit"
-                ) && resolved.settings.format
-                    != crate::storage::settings_store::SummaryFormat::Custom =>
+                if (code == "summary_context_limit" || can_split(&code))
+                    && resolved.settings.format
+                        != crate::storage::settings_store::SummaryFormat::Custom =>
             {
                 // Completed excerpts are useful on their own. Keep every word
-                // when a single final request cannot fit; never recursively
+                // when a single final answer fails validation or cannot fit; never recursively
                 // summarize the summaries or reuse a truncated final response.
                 let thai = resolved.settings.language == "th";
                 let heading = match resolved.settings.format {
