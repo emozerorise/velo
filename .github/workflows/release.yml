@@ -34,13 +34,13 @@ jobs:
     outputs:
       preview: ${{ steps.policy.outputs.preview }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
       - name: Validate release channel
         id: policy
         env:
@@ -114,7 +114,7 @@ jobs:
     if: needs.prepare.outputs.preview == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows-preview-x64
           path: windows
@@ -140,13 +140,13 @@ jobs:
     if: needs.prepare.outputs.preview == 'false'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
-      - uses: actions/download-artifact@v4
+          node-version: 24
+      - uses: actions/download-artifact@v7
         with:
           name: windows-stable-x64
           path: windows

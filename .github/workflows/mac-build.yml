@@ -32,13 +32,13 @@ jobs:
     env:
       APP: src-tauri/target/${{ matrix.target }}/release/bundle/macos/${{ inputs.preview && 'Velo Preview' || 'Velo' }}.app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           cache: 'npm'
 
       - uses: dtolnay/rust-toolchain@stable
