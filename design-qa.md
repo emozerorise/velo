@@ -1253,3 +1253,9 @@ the release workflow must validate those artifacts. The working tree has45
 modified tracked files and18 new files, including required source/test
 modules; committing only tracked changes would omit required modules.
 No commit, push, tag or release performed during this preflight.
+
+## 2026-12-06 — Live meeting workspace
+
+**Final result: passed** for the browser fixture.
+
+Compared the approved combined mockup with the mounted Vue workspace at 1280 × 720. The left archive, central transcript and inline correction, speaker shortcuts, notes, and recording bar were visible. In the browser, selecting a name changed the earlier transcript line. Pressing 1 changed the tagged speaker. An @mention appeared in the new follow-up note. The fixture supplied sample transcript text and capture levels. Native audio devices and platform-hosted guest calls require separate validation.

@@ -5,6 +5,7 @@ pub mod commands;
 pub mod dictation;
 pub mod errors;
 pub mod jobs;
+mod meeting;
 pub mod platform;
 pub mod player;
 pub mod storage;
@@ -59,10 +60,13 @@ pub fn run() {
             app.manage(chat::ChatState::default());
             let dictation = dictation::DictationState::default();
             app.manage(dictation.clone());
+            let meeting = meeting::MeetingCapture::default();
+            app.manage(meeting.clone());
             if let Some(window) = app.get_webview_window("main") {
                 window.on_window_event(move |event| match event {
                     tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
-                        dictation.cancel_all()
+                        dictation.cancel_all();
+                        meeting.stop();
                     }
                     tauri::WindowEvent::Focused(false) => dictation.cancel_on_blur(),
                     _ => {}
@@ -199,6 +203,18 @@ pub fn run() {
             commands::dictation_start,
             commands::dictation_stop,
             commands::dictation_cancel,
+            meeting::bot::meeting_bot_request,
+            meeting::meeting_devices,
+            meeting::meeting_start,
+            meeting::meeting_control,
+            meeting::meeting_pair_captions,
+            meeting::meeting_unpair_captions,
+            meeting::meeting_save,
+            meeting::meeting_list,
+            meeting::meeting_recording,
+            meeting::meeting_clip,
+            meeting::meeting_transcribe,
+            meeting::meeting_cancel_preview,
         ])
         .run(tauri::generate_context!())
         .expect("error while running velo application");
