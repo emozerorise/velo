@@ -1,0 +1,50 @@
+[
+  {
+    "id": "thai",
+    "group": "thai",
+    "file": "thai.wav",
+    "reference": "วันนี้ทีมงานจะตรวจสอบระบบให้ลูกค้า\nเราจะส่งรายงานให้ลูกค้าพรุ่งนี้\nตกลงครับ เราจะประชุมกันอีกครั้งวันศุกร์\nวันจันทร์เวลาเก้าโมงครึ่งขอนัดทดสอบระบบ\nกำหนดส่งงานวันที่สิบห้าเดือนธันวาคม\nมีเอกสารค้างอยู่ยี่สิบสามรายการ\nกรุณาตรวจสอบเลขทะเบียนรับในระบบสารบรรณอิเล็กทรอนิกส์\nคุณแอนช่วยตรวจสอบสิทธิ์ของผู้ใช้งานให้หน่อยครับ\nหลังจากอนุมัติแล้วระบบไม่ส่งอีเมลแจ้งเตือน",
+    "terms": [
+      "9",
+      "15",
+      "23",
+      "สารบรรณอิเล็กทรอนิกส์",
+      "ไม่",
+      "Document",
+      "Workflow",
+      "Approve",
+      "Support",
+      "API",
+      "Database",
+      "e-Office",
+      "Notification",
+      "Login",
+      "IGENCO"
+    ],
+    "sourceMs": 35869.75
+  },
+  {
+    "id": "mixed",
+    "group": "mixed",
+    "file": "mixed.wav",
+    "reference": "ลูกค้าแจ้งว่า Document Workflow มีปัญหาตอน Approve\nรบกวนทีม Support ตรวจสอบ API และ Database\nระบบ e-Office ไม่แสดง Notification หลังจาก Login",
+    "terms": [
+      "9",
+      "15",
+      "23",
+      "สารบรรณอิเล็กทรอนิกส์",
+      "ไม่",
+      "Document",
+      "Workflow",
+      "Approve",
+      "Support",
+      "API",
+      "Database",
+      "e-Office",
+      "Notification",
+      "Login",
+      "IGENCO"
+    ],
+    "sourceMs": 20404.8125
+  }
+]
