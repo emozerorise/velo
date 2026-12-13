@@ -5,7 +5,11 @@ use super::{
     parts::{self, SourceSnapshot},
     prompt, validation, JobInput, Summary, SummaryStore,
 };
-use crate::errors::{Result, VeloError};
+use crate::{
+    errors::{Result, VeloError},
+    storage::settings_store::SummaryFormat,
+    transcript::TranscriptSegment,
+};
 use std::{
     sync::atomic::AtomicBool,
     time::{SystemTime, UNIX_EPOCH},
@@ -52,6 +56,72 @@ pub async fn run(
     cancel: &AtomicBool,
     progress: impl Fn(&str, usize, usize),
 ) -> Result<Summary> {
+    run_internal(store, input, cancel, progress, false).await
+}
+
+pub async fn run_meeting(
+    store: &SummaryStore,
+    input: &JobInput,
+    cancel: &AtomicBool,
+    progress: impl Fn(&str, usize, usize),
+) -> Result<Summary> {
+    run_internal(store, input, cancel, progress, true).await
+}
+
+fn transcript_excerpts(rows: &[TranscriptSegment], thai: bool) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let distinct: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let text = row.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!text.is_empty() && seen.insert(text.clone())).then_some((index, text))
+        })
+        .collect();
+    let count = distinct.len().min(6);
+    if count == 0 {
+        return None;
+    }
+    let mut result = if thai {
+        "## ข้อความจากบทถอดเสียง
+
+### สรุป AI ไม่ผ่านการตรวจอ้างอิง
+
+"
+        .to_owned()
+    } else {
+        "## Transcript excerpts
+
+### AI summary could not verify its citations
+
+"
+        .to_owned()
+    };
+    for i in 0..count {
+        let (index, text) = &distinct[i * (distinct.len() - 1) / count.saturating_sub(1).max(1)];
+        let mut chars = text.chars();
+        let excerpt: String = chars
+            .by_ref()
+            .take(240)
+            .collect::<String>()
+            .replace('[', "［")
+            .replace(']', "］");
+        let ellipsis = if chars.next().is_some() { "…" } else { "" };
+        result.push_str(&format!(
+            "- “{excerpt}{ellipsis}” [{}]\n",
+            super::chunk::source_id(*index)
+        ));
+    }
+    Some(result)
+}
+
+async fn run_internal(
+    store: &SummaryStore,
+    input: &JobInput,
+    cancel: &AtomicBool,
+    progress: impl Fn(&str, usize, usize),
+    live_meeting: bool,
+) -> Result<Summary> {
     check_cancel(cancel)?;
     let snapshot = SourceSnapshot::new(&input.segments, &input.settings.base_url)?;
     let mut resolved = input.clone();
@@ -61,6 +131,11 @@ pub async fn run(
         input.segments.iter().map(|row| row.text.as_str()),
     );
     let mut session = Generation::new(&resolved, cancel);
+    let meeting_retry = live_meeting && resolved.settings.format != SummaryFormat::Custom;
+    if meeting_retry {
+        session.enable_live_meeting_retry();
+    }
+    let mut excerpts = false;
     let all = snapshot.packet(std::slice::from_ref(&(0..snapshot.len())))?;
     let mut direct_limited = false;
     let direct = if session.fits(&all.text, false, false) {
@@ -70,6 +145,17 @@ pub async fn run(
             Err(VeloError::Summary(code)) if can_split(&code) && snapshot.len() > 1 => {
                 direct_limited = true;
                 None
+            }
+            Err(VeloError::Summary(code))
+                if meeting_retry
+                    && code == "live_meeting_invalid_sources"
+                    && store.load(&input.path).is_none() =>
+            {
+                excerpts = true;
+                Some(
+                    transcript_excerpts(&input.segments, resolved.settings.language == "th")
+                        .ok_or(VeloError::Summary(code))?,
+                )
             }
             Err(error) => return Err(error),
         }
@@ -169,7 +255,11 @@ pub async fn run(
         }
     };
     progress("checking_references", 0, 1);
-    let markdown = names::normalize(&markdown, &input.segments, &input.vocabulary);
+    let markdown = if excerpts {
+        markdown
+    } else {
+        names::normalize(&markdown, &input.segments, &input.vocabulary)
+    };
     let all = snapshot.packet(std::slice::from_ref(&(0..snapshot.len())))?;
     let labels = all.labels.iter().map(String::as_str).collect();
     validation::validate(&markdown, &labels).map_err(VeloError::Summary)?;

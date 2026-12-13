@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Velo uses the microphone to turn your spoken question into editable text on this device. Audio is not uploaded.</string>
+  <string>Velo uses the microphone when you record a meeting or dictate a question. Audio stays on this device.</string>
 </dict>
 </plist>

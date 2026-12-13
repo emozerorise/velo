@@ -1,98 +1,102 @@
 <template>
   <div
     class="relative w-full h-full overflow-hidden select-none bg-transparent"
-    :class="{ 'cursor-none': !transcriptStore.isReadingMode && !areControlsVisible && playerStore.state === 'playing' }"
+    :class="{ 'cursor-none': !meeting.visible && !transcriptStore.isReadingMode && !areControlsVisible && playerStore.state === 'playing' }"
   >
     <!-- Toast HUD -->
     <ToastStack />
 
-    <!-- TopBar (auto-hiding) -->
-    <Transition name="fade-bar">
-      <TopBar
-        v-if="!transcriptStore.isReadingMode && (areControlsVisible || playerStore.state !== 'playing')"
-        class="fixed top-0 inset-x-0 z-30"
+    <div :inert="meeting.visible">
+      <!-- TopBar (auto-hiding) -->
+      <Transition name="fade-bar">
+        <TopBar
+          v-if="!transcriptStore.isReadingMode && (areControlsVisible || playerStore.state !== 'playing')"
+          class="fixed top-0 inset-x-0 z-30"
+          :class="{ 'video-with-transcript': transcriptStore.isPanelOpen }"
+        />
+      </Transition>
+
+      <!-- Center Video Interaction / Gesture Layer (Clicks on empty area) -->
+      <div
+        v-if="!transcriptStore.isReadingMode"
+        ref="videoElement"
+        class="absolute inset-0 z-10"
         :class="{ 'video-with-transcript': transcriptStore.isPanelOpen }"
+        @click="onVideoClick"
+        @dblclick="toggleFullscreen"
       />
-    </Transition>
 
-    <!-- Center Video Interaction / Gesture Layer (Clicks on empty area) -->
-    <div
-      v-if="!transcriptStore.isReadingMode"
-      ref="videoElement"
-      class="absolute inset-0 z-10"
-      :class="{ 'video-with-transcript': transcriptStore.isPanelOpen }"
-      @click="onVideoClick"
-      @dblclick="toggleFullscreen"
-    />
-
-    <!-- Empty state -->
-    <div
-      v-if="!transcriptStore.isReadingMode && !hasMedia && playlistStore.items.length === 0"
-      class="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none p-6"
-    >
-      <div class="pointer-events-auto w-full max-w-[320px] flex flex-col items-center text-center">
-        <div
-          class="w-14 h-14 mb-6 rounded-2xl bg-blue-500 flex items-center justify-center shadow-[0_10px_36px_-10px_rgba(59,130,246,0.9)]"
-        >
-          <Play class="w-6 h-6 fill-current text-white translate-x-[1px]" />
-        </div>
-
-        <h1 class="text-[22px] font-semibold tracking-tight text-fg">Velo</h1>
-        <p class="mt-1.5 text-[13px] leading-relaxed text-fg/45">
-          {{ t('app.tagline') }}
-        </p>
-
-        <div class="mt-7 w-full flex flex-col gap-2">
-          <button
-            class="w-full h-10 px-4 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-white text-[13px] font-semibold transition-all flex items-center justify-center gap-2 shadow-[0_8px_28px_-10px_rgba(59,130,246,0.9)]"
-            @click="openFileDialog"
+      <!-- Empty state -->
+      <div
+        v-if="!transcriptStore.isReadingMode && !hasMedia && playlistStore.items.length === 0"
+        class="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none p-6"
+      >
+        <div class="pointer-events-auto w-full max-w-[320px] flex flex-col items-center text-center">
+          <div
+            class="w-14 h-14 mb-6 rounded-2xl bg-blue-500 flex items-center justify-center shadow-[0_10px_36px_-10px_rgba(59,130,246,0.9)]"
           >
-            <FolderOpen class="w-4 h-4" />
-            <span>{{ t('app.openMedia') }}</span>
-          </button>
+            <Play class="w-6 h-6 fill-current text-white translate-x-[1px]" />
+          </div>
 
-          <button
-            class="w-full h-10 px-4 rounded-xl bg-fg/[0.07] hover:bg-fg/[0.12] active:scale-[0.98] text-fg/85 text-[13px] font-medium transition-all flex items-center justify-center gap-2"
-            @click="openDirectoryDialog"
-          >
-            <FolderArchive class="w-4 h-4" />
-            <span>{{ t('app.openFolder') }}</span>
-          </button>
-        </div>
+          <h1 class="text-[22px] font-semibold tracking-tight text-fg">Velo</h1>
+          <p class="mt-1.5 text-[13px] leading-relaxed text-fg/45">
+            {{ t('app.tagline') }}
+          </p>
 
-        <div class="mt-7 flex items-center gap-3 text-[11px] text-fg/30">
-          <span class="flex items-center gap-1.5">
-            <kbd class="px-1.5 py-0.5 rounded border border-fg/15 font-mono">Space</kbd>
-            {{ t('app.hint.play') }}
-          </span>
-          <span class="flex items-center gap-1.5">
-            <kbd class="px-1.5 py-0.5 rounded border border-fg/15 font-mono">⌘O</kbd>
-            {{ t('app.hint.open') }}
-          </span>
-          <span class="flex items-center gap-1.5">
-            <kbd class="px-1.5 py-0.5 rounded border border-fg/15 font-mono">F</kbd>
-            {{ t('app.hint.full') }}
-          </span>
+          <div class="mt-7 w-full flex flex-col gap-2">
+            <button
+              class="w-full h-10 px-4 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-white text-[13px] font-semibold transition-all flex items-center justify-center gap-2 shadow-[0_8px_28px_-10px_rgba(59,130,246,0.9)]"
+              @click="openFileDialog"
+            >
+              <FolderOpen class="w-4 h-4" />
+              <span>{{ t('app.openMedia') }}</span>
+            </button>
+
+            <button
+              class="w-full h-10 px-4 rounded-xl bg-fg/[0.07] hover:bg-fg/[0.12] active:scale-[0.98] text-fg/85 text-[13px] font-medium transition-all flex items-center justify-center gap-2"
+              @click="openDirectoryDialog"
+            >
+              <FolderArchive class="w-4 h-4" />
+              <span>{{ t('app.openFolder') }}</span>
+            </button>
+          </div>
+
+          <div class="mt-7 flex items-center gap-3 text-[11px] text-fg/30">
+            <span class="flex items-center gap-1.5">
+              <kbd class="px-1.5 py-0.5 rounded border border-fg/15 font-mono">Space</kbd>
+              {{ t('app.hint.play') }}
+            </span>
+            <span class="flex items-center gap-1.5">
+              <kbd class="px-1.5 py-0.5 rounded border border-fg/15 font-mono">⌘O</kbd>
+              {{ t('app.hint.open') }}
+            </span>
+            <span class="flex items-center gap-1.5">
+              <kbd class="px-1.5 py-0.5 rounded border border-fg/15 font-mono">F</kbd>
+              {{ t('app.hint.full') }}
+            </span>
+          </div>
         </div>
       </div>
+
+      <!-- Bottom Controls Overlay (auto-hiding) -->
+      <Transition name="fade-bar">
+        <div
+          v-if="!transcriptStore.isReadingMode && (areControlsVisible || playerStore.state !== 'playing')"
+          class="fixed bottom-0 inset-x-0 z-30"
+          :class="{ 'video-with-transcript': transcriptStore.isPanelOpen }"
+        >
+          <ControlOverlay :compact="transcriptStore.isPanelOpen" />
+        </div>
+      </Transition>
+
+      <!-- Side Drawer: Playlist -->
+      <PlaylistDrawer v-if="!transcriptStore.isReadingMode" />
+
+      <!-- Side Drawer: Transcript -->
+      <TranscriptPanel :video-element="videoElement" />
     </div>
 
-    <!-- Bottom Controls Overlay (auto-hiding) -->
-    <Transition name="fade-bar">
-      <div
-        v-if="!transcriptStore.isReadingMode && (areControlsVisible || playerStore.state !== 'playing')"
-        class="fixed bottom-0 inset-x-0 z-30"
-        :class="{ 'video-with-transcript': transcriptStore.isPanelOpen }"
-      >
-        <ControlOverlay :compact="transcriptStore.isPanelOpen" />
-      </div>
-    </Transition>
-
-    <!-- Side Drawer: Playlist -->
-    <PlaylistDrawer v-if="!transcriptStore.isReadingMode" />
-
-    <!-- Side Drawer: Transcript -->
-    <TranscriptPanel :video-element="videoElement" />
+    <LiveMeeting v-if="meeting.visible" />
 
     <!-- Modals -->
     <SettingsModal />
@@ -110,7 +114,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { Play, FolderOpen, FolderArchive } from '@lucide/vue';
 import TopBar from '@/components/player/TopBar.vue';
@@ -119,6 +123,8 @@ import PlaylistDrawer from '@/components/playlist/PlaylistDrawer.vue';
 import TranscriptPanel from '@/components/transcript/TranscriptPanel.vue';
 import SettingsModal from '@/components/settings/SettingsModal.vue';
 import MediaInfoModal from '@/components/player/MediaInfoModal.vue';
+import { useMeetingStore } from '@/stores/meetingStore';
+import { useVideoMask } from '@/composables/useVideoMask';
 import ToastStack from '@/components/common/ToastStack.vue';
 import UpdateNotice from '@/components/updates/UpdateNotice.vue';
 import { useUpdateStore } from '@/stores/updateStore';
@@ -143,6 +149,14 @@ const summaryStore = useSummaryStore();
 const chatStore = useChatStore();
 const dictationStore = useDictationStore();
 const updates = useUpdateStore();
+const meeting = useMeetingStore();
+const LiveMeeting = defineAsyncComponent(() => import('@/components/meeting/LiveMeeting.vue'));
+useVideoMask(() => meeting.visible);
+watch(() => meeting.visible, visible => {
+  if (!visible) return;
+  if (playerStore.state === 'playing') playerStore.pause();
+  if (dictationStore.active) void dictationStore.cancel();
+});
 const videoElement = ref<HTMLElement | null>(null);
 
 const { openFileDialog, openDirectoryDialog, toggleFullscreen } = useKeyboardShortcuts({
@@ -188,6 +202,7 @@ watch(
 watch(
   () => playerStore.mediaInfo?.path,
   (path) => {
+    transcriptStore.captionSource = null;
     useWorkspaceStore().resetForMedia();
     void chatStore.prepare(path ?? '');
     void transcriptStore.loadForCurrentMedia();

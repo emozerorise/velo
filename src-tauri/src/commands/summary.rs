@@ -71,6 +71,8 @@ pub async fn summary_generate(
         VeloError::InvalidParameter("There is no transcript for this file yet".into())
     })?;
 
+    let live_meeting = crate::meeting::is_recording(&transcripts, &path)
+        || crate::meeting::bot::is_caption_source(&path, &transcript);
     summary.start(
         app,
         JobInput {
@@ -82,6 +84,7 @@ pub async fn summary_generate(
             api_key,
         },
         jobs.try_acquire(JobResource::ChatModel, "summary")?,
+        live_meeting,
     )
 }
 

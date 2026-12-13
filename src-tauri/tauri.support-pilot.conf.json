@@ -1,0 +1,7 @@
+{
+  "productName": "Velo Support Pilot",
+  "identifier": "com.velo.support-pilot",
+  "version": "0.12.1-support.1",
+  "plugins": { "updater": { "endpoints": [] } },
+  "bundle": { "createUpdaterArtifacts": false }
+}
