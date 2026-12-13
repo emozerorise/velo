@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Velo Meet Captions (Prototype)",
+  "version": "0.1.0",
+  "description": "Sends visible named Meet captions from a selected tab to a paired Velo recording on this device.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_popup": "popup.html" },
+  "web_accessible_resources": [
+    { "resources": ["captions.js"], "matches": ["https://meet.google.com/*"] }
+  ]
+}

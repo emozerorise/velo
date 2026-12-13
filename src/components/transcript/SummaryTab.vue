@@ -528,7 +528,7 @@ async function toggleTimestamps() {
   )
     optionsError.value = t('summary.optionsSaveError');
 }
-const hasMedia = computed(() => player.mediaInfo !== null);
+const hasMedia = computed(() => player.mediaInfo !== null || !!transcripts.captionSource);
 const isOllama = computed(
   () =>
     (store.status?.provider ?? settings.settings.summary.provider) === 'ollama',

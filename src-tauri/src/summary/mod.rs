@@ -134,7 +134,13 @@ impl SummaryState {
         }
     }
 
-    pub fn start(&self, app: AppHandle, input: JobInput, lease: JobLease) -> Result<()> {
+    pub fn start(
+        &self,
+        app: AppHandle,
+        input: JobInput,
+        lease: JobLease,
+        live_meeting: bool,
+    ) -> Result<()> {
         if input.segments.is_empty() {
             return Err(VeloError::InvalidParameter(
                 "There is no transcript to summarise".into(),
@@ -165,7 +171,7 @@ impl SummaryState {
             let _lease = lease;
             let _cleanup = cleanup;
             let path = input.path.clone();
-            let result = run_job(&app, &store, &input, &cancel).await;
+            let result = run_job(&app, &store, &input, &cancel, live_meeting).await;
 
             match result {
                 Ok(summary) => {
@@ -237,6 +243,7 @@ async fn run_job(
     store: &SummaryStore,
     input: &JobInput,
     cancel: &Arc<AtomicBool>,
+    live_meeting: bool,
 ) -> Result<Summary> {
     let progress = |stage: &str, done: usize, total: usize| {
         let _ = app.emit(
@@ -250,7 +257,11 @@ async fn run_job(
         );
     };
 
-    pipeline::run(store, input, cancel, progress).await
+    if live_meeting {
+        pipeline::run_meeting(store, input, cancel, progress).await
+    } else {
+        pipeline::run(store, input, cancel, progress).await
+    }
 }
 
 #[cfg(test)]

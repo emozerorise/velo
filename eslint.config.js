@@ -44,10 +44,22 @@ export default tseslint.config(
 
   {
     // Tooling that runs under Node, not in the webview.
-    files: ['tests/**/*.ts', 'tests/**/*.mjs', 'scripts/**/*.mjs', '*.config.js'],
+    files: ['tests/**/*.ts', 'tests/**/*.mjs', 'scripts/**/*.mjs', 'server/**/*.mjs', '*.config.js'],
     languageOptions: {
       globals: globals.node,
     },
+  },
+
+  {
+    files: ['extensions/velo-meet-captions/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser, chrome: 'readonly' },
+    },
+  },
+
+  {
+    files: ['server/meet-captions/meet-audio-page.mjs'],
+    languageOptions: { globals: globals.browser },
   },
 
   // Last: drops the stylistic rules that would fight Prettier.

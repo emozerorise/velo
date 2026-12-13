@@ -42,6 +42,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   });
   const isReadingMode = computed(() => workspace.mode === 'reading');
   const transcript = ref<Transcript | null>(null);
+  const captionSource = ref<{ path: string; title: string } | null>(null);
   const engine = ref<TranscriptEngineStatus | null>(null);
   // Language and vocabulary live in the persisted settings: the terms an
   // organisation says out loud barely change between meetings, so typing them
@@ -214,7 +215,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   }
 
   function currentPath(): string | null {
-    return player.mediaInfo?.path ?? null;
+    return captionSource.value?.path ?? player.mediaInfo?.path ?? null;
   }
 
   function resetJob() {
@@ -246,7 +247,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
 
   async function generate() {
     const path = currentPath();
-    if (!path || isRunning.value) return;
+    if (!path || isRunning.value || captionSource.value) return;
 
     error.value = null;
     execution.value = null;
@@ -288,7 +289,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   }
 
   function jumpTo(seconds: number) {
-    player.seekAbsolute(seconds);
+    if (!captionSource.value) player.seekAbsolute(seconds);
   }
 
   // View changes never reload media or restart an expensive transcript job.
@@ -321,6 +322,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
     showVideo,
     showReading,
     transcript,
+    captionSource,
     engine,
     language,
     prompt,

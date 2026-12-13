@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{width:355px;padding:14px;margin:0;background:#111118;color:#f5f5fc;font:14px system-ui}
+h1{font-size:17px;margin:0 0 10px} p{color:#c7c7d4;line-height:1.5}
+label,input{display:block;width:100%;box-sizing:border-box}
+input{margin:5px 0 10px;padding:8px;background:#20202a;color:#fff;border:1px solid #646481;border-radius:6px}
+button{background:#2563eb;color:#fff;padding:7px 11px;border:0;border-radius:6px;font:inherit}
+button+button{background:#292938} button:disabled{opacity:.5}
+section{margin:14px 0;padding:12px 0;border-block:1px solid #414152}
+h2{font-size:14px;margin:0}
+ul{padding-left:20px;overflow-wrap:anywhere}
+#caption-turns{max-height:160px;overflow:auto;padding-left:22px;overflow-wrap:anywhere}
+#caption-turns li{margin-block:6px}
+</style>
+</head>
+<body>
+<h1>Velo · Google Meet</h1>
+<section aria-labelledby="bot-heading">
+<h2 id="bot-heading">บอทอ่านคำบรรยาย</h2>
+<form id="open-bot">
+<label>ลิงก์หรือรหัส Google Meet<input id="meet-url" required autocomplete="off" spellcheck="false" placeholder="https://meet.google.com/…"></label>
+<button id="open-bot-button">เปิดห้องให้บอท</button>
+</form>
+<div id="bot-session" hidden>
+<p id="bot-instructions">เข้าเป็นแขกชื่อ <strong>Velo Caption Bot</strong> โดยปิดไมค์และกล้อง กด <strong>Ask to join</strong> แล้วรอให้โฮสต์รับ จากนั้นเปิดคำบรรยายใน Meet และกลับมาที่ส่วนขยาย</p>
+<button id="start-bot" type="button">เริ่มอ่านคำบรรยาย</button>
+<button id="stop-bot" type="button">หยุดและปิดแท็บบอท</button>
+<ol id="caption-turns" aria-label="คำบรรยายตามลำดับผู้พูด" hidden></ol>
+</div>
+</section>
+<div id="other-modes">
+<section aria-labelledby="test-heading">
+<h2 id="test-heading">ทดสอบอ่านชื่อผู้พูด</h2>
+<p>เปิดคำบรรยายสดใน Meet แล้วเริ่มทดสอบ โหมดนี้แสดงเฉพาะชื่อผู้พูดใน Chrome</p>
+<button id="start-test" type="button">เริ่มทดสอบ</button>
+<button id="stop-test" type="button" disabled>หยุดทดสอบ</button>
+<ul id="speaker-names" aria-label="ชื่อผู้พูดที่พบ" hidden></ul>
+</section>
+<p>เปิดคำบรรยายสดในแท็บ Meet แล้ววางรหัสจาก Velo ส่วนขยายจะส่งเฉพาะคำบรรยายที่เห็นในแท็บนี้ไปยัง Velo บนเครื่องเดียวกัน</p>
+<form id="pair">
+<label>รหัสเชื่อมต่อ<input id="code" required autocomplete="off" spellcheck="false"></label>
+<button id="connect">เชื่อมต่อ</button>
+<button id="disconnect" type="button">หยุดเชื่อมต่อ</button>
+</form>
+</div>
+<p id="status" role="status"></p>
+<script src="popup.js" type="module"></script>
+</body>
+</html>

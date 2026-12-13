@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useTranscriptStore } from '@/stores/transcriptStore';
+import { useMeetingStore } from '@/stores/meetingStore';
 import { useUpdateStore } from '@/stores/updateStore';
 import { useToast } from './useToast';
 import { useI18n } from './useI18n';
@@ -12,6 +13,7 @@ export function useKeyboardShortcuts({ register = false }: { register?: boolean 
   const player = usePlayerStore();
   const transcript = useTranscriptStore();
   const updates = useUpdateStore();
+  const meeting = useMeetingStore();
   const { showToast } = useToast();
   const { t } = useI18n();
 
@@ -70,6 +72,7 @@ export function useKeyboardShortcuts({ register = false }: { register?: boolean 
       e.preventDefault();
       return;
     }
+    if (meeting.visible) return;
     // Native controls own their keyboard activation in either workspace mode.
     const target = e.target as HTMLElement | null;
     if (
@@ -175,7 +178,7 @@ export function useKeyboardShortcuts({ register = false }: { register?: boolean 
     onMounted(async () => {
       try {
         const unlisten = await getCurrentWebviewWindow().onDragDropEvent(event => {
-          if (event.payload.type === 'drop') void ingestDroppedPaths(event.payload.paths).catch(() => showToast(t('library.playError')));
+          if (!meeting.visible && event.payload.type === 'drop') void ingestDroppedPaths(event.payload.paths).catch(() => showToast(t('library.playError')));
         });
         if (disposed) unlisten(); else stopDrop = unlisten;
       } catch { /* Non-native previews do not expose drag/drop. */ }
