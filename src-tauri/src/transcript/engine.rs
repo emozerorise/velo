@@ -16,6 +16,12 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 const SAMPLE_RATE: usize = 16_000;
 
+fn thread_budget(available: usize, requested: Option<usize>) -> usize {
+    requested
+        .unwrap_or_else(|| available.saturating_sub(1))
+        .clamp(1, available.max(1))
+}
+
 /// whisper only conditions on its initial prompt for the first 30-second
 /// window, but a meeting's vocabulary matters just as much an hour in.
 /// Feeding the audio in chunks and re-supplying the prompt for each one
@@ -323,6 +329,7 @@ pub fn transcribe_with_device(
         on_progress,
         CHUNK_SECONDS,
         device,
+        None,
         |_| {},
     )
 }
@@ -348,6 +355,7 @@ pub fn transcribe_chunked(
         on_progress,
         chunk_seconds,
         TranscriptionDevice::Auto,
+        None,
         |_| {},
     )
 }
@@ -362,6 +370,7 @@ pub(super) fn transcribe_chunked_with_device(
     on_progress: ProgressFn,
     chunk_seconds: usize,
     device: TranscriptionDevice,
+    requested_threads: Option<usize>,
     on_gpu: impl FnOnce(String),
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     if samples.is_empty() {
@@ -412,9 +421,9 @@ pub(super) fn transcribe_chunked_with_device(
         on_gpu(name);
     }
 
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(1).max(1))
-        .unwrap_or(4);
+    let available = std::thread::available_parallelism().map_or(5, usize::from);
+    let threads = thread_budget(available, requested_threads);
+    tracing::info!("Whisper decoder threads = {threads}");
 
     let chunk_len = chunk_seconds.max(1) * SAMPLE_RATE;
     let total_samples = samples.len() as f64;
@@ -541,6 +550,15 @@ mod fallback_tests {
 
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn thread_budget_bounds() {
+        assert_eq!(thread_budget(1, None), 1);
+        assert_eq!(thread_budget(8, None), 7);
+        assert_eq!(thread_budget(8, Some(2)), 2);
+        assert_eq!(thread_budget(2, Some(4)), 2);
+        assert_eq!(thread_budget(8, Some(0)), 1);
+    }
 
     #[test]
     fn cpu_mode_never_probes_or_attempts_gpu() {

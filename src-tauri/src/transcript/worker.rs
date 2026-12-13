@@ -51,6 +51,12 @@ fn send(frame: &Frame) {
 
 /// Called before Tauri setup in both the app and the diagnostic executable.
 pub fn run_if_requested() -> bool {
+    run_with_thread_budget(None)
+}
+
+/// Only the benchmark executable opts into an override. The desktop worker
+/// keeps its default even when launched from a benchmark shell.
+pub fn run_with_thread_budget(threads: Option<usize>) -> bool {
     if std::env::args().skip(1).collect::<Vec<_>>() != [WORKER_ARG] {
         return false;
     }
@@ -58,7 +64,7 @@ pub fn run_if_requested() -> bool {
         .with_env_filter("info")
         .with_writer(std::io::stderr)
         .try_init();
-    let result = worker_main();
+    let result = worker_main(threads);
     match result {
         Ok((language, segments)) => send(&Frame::Ready { language, segments }),
         Err(error) => send(&Frame::Failed {
@@ -69,7 +75,7 @@ pub fn run_if_requested() -> bool {
     true
 }
 
-fn worker_main() -> Result<(String, Vec<TranscriptSegment>)> {
+fn worker_main(threads: Option<usize>) -> Result<(String, Vec<TranscriptSegment>)> {
     let mut input = BufReader::new(std::io::stdin());
     let mut header = String::new();
     input
@@ -98,6 +104,7 @@ fn worker_main() -> Result<(String, Vec<TranscriptSegment>)> {
         Arc::new(|value| send(&Frame::Progress { value })),
         engine::CHUNK_SECONDS,
         request.device,
+        threads,
         |name| send(&Frame::Gpu { name }),
     )
 }

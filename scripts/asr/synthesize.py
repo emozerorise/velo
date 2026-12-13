@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -20,16 +19,20 @@ def synthesize(binary, line):
     return (np.clip(data, -1, 1) * 32767).astype("<i2").tobytes()
 
 
-def main(destination):
+def main(destination, controls=False):
     here = Path(__file__).parent
-    clips = json.loads((here / "synthetic.json").read_text(encoding="utf8"))
+    manifest = "controls.json" if controls else "synthetic.json"
+    clips = json.loads((here / manifest).read_text(encoding="utf8"))
     destination.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / "speech"
         subprocess.run(["swiftc", here / "speech.swift", "-o", binary], check=True)
         for clip in clips:
             lines = clip["reference"].splitlines()
-            frames = b"".join(synthesize(binary, line) for line in lines)
+            if clip["group"] == "silence":
+                frames = bytes(clip["sourceMs"] * 32)
+            else:
+                frames = b"".join(synthesize(binary, line) for line in lines)
             with wave.open(str(destination / clip["file"]), "wb") as out:
                 out.setparams((1, 2, 16000, 0, "NONE", "NONE"))
                 out.writeframes(frames)
@@ -37,4 +40,10 @@ def main(destination):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--controls", action="store_true")
+    args = parser.parse_args()
+    main(args.destination, args.controls)
