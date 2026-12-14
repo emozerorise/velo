@@ -12,6 +12,7 @@
     "core:webview:allow-internal-toggle-devtools",
     "dialog:default",
     "fs:default",
+    "fs:allow-write-text-file",
     "shell:default",
     "updater:allow-check",
     "updater:allow-download",

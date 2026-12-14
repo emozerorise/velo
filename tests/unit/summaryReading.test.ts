@@ -200,6 +200,16 @@ describe("summary reading presentation", () => {
     expect(html).toContain("กำลังย่อโน้ตกลุ่มที่ 2/4");
     expect(store.progress).toBe(0.25);
   });
+  it("explains missing references without exposing the rejected draft", async () => {
+    setLocale("th");
+    const store = useSummaryStore();
+    store.error = "a factual block has no source citation: Dashboard draft";
+    const html = await renderToString(createSSRApp(SummaryTab).use(getActivePinia()!));
+    expect(html).toContain("อ้างอิงบทถอดเสียงไม่ครบ");
+    expect(html).not.toContain("Dashboard draft");
+    expect(html).not.toContain("a factual block");
+    expect(html).toContain("Ship it");
+  });
   it.each(["en", "th"])(
     "labels a failed regeneration as the previous saved summary (%s)",
     async (locale) => {

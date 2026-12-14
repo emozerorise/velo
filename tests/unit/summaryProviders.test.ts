@@ -20,7 +20,7 @@ describe('summary provider presets', () => {
     expect(gateway).toMatchObject({
       provider: 'igenco',
       base_url: 'https://llm-gateway.igenco.dev/v1',
-      model: 'gpt-6.1-terra',
+      model: 'qwen3-14b',
       context_tokens: 65_536,
     });
     expect(selectSummaryProvider(gateway, 'custom')).toMatchObject({ base_url: '', model: '' });

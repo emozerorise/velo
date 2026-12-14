@@ -158,10 +158,11 @@
 
       <!-- Tab Content: Transcription -->
       <div v-if="activeTab === 'transcript'" class="flex flex-col gap-4">
-        <TranscriptionDeviceSettings />
+        <AsrSettings :settings="localSettings.transcript" :save="save" />
+        <TranscriptionDeviceSettings v-if="localSettings.transcript.asr?.model !== 'typhoon'" />
         <div class="flex items-start justify-between gap-4">
           <div class="min-w-0">
-            <span class="font-medium text-fg/90">{{ t('settings.model') }}</span>
+            <span class="font-medium text-fg/90">Whisper Turbo</span>
             <span class="block text-xs text-fg/50">{{ modelStatus }}</span>
             <span v-if="isExternalModel" class="block text-xs text-fg/40 mt-1">
               {{ t('settings.modelExternalDesc') }}
@@ -289,12 +290,18 @@
           <span class="block text-xs text-fg/50 mb-1.5">{{ t('settings.aiKeyDesc') }}</span>
 
           <div
-            v-if="summaryStore.status?.has_key"
+            v-if="summaryStore.status?.has_key && !replacingKey"
             class="flex items-center justify-between gap-3 rounded-lg border border-green-500/20 bg-green-500/[0.07] px-3 py-2"
           >
             <span class="min-w-0 text-xs text-success truncate">
               {{ t('settings.aiKeySaved', { host: providerHost }) }}
             </span>
+            <button
+              v-if="providerSelection === 'deepseek'"
+              class="shrink-0 text-xs text-accent"
+              :disabled="keyBusy"
+              @click="replacingKey = true"
+            >{{ t('settings.replaceKey') }}</button>
             <button
               class="shrink-0 text-xs text-fg/55 hover:text-danger transition-colors"
               :disabled="keyBusy"
@@ -322,6 +329,16 @@
             </button>
           </form>
 
+          <p
+            v-if="providerSelection === 'deepseek' && (replacingKey || !summaryStore.status?.has_key)"
+            class="mt-1 text-xs text-fg/60"
+          >{{ t('settings.verify') }}</p>
+          <button
+            v-if="replacingKey"
+            :disabled="keyBusy"
+            class="mt-1 text-xs text-accent"
+            @click="cancelReplacement"
+          >{{ t('transcript.cancel') }}</button>
           <p v-if="keyError" class="mt-1.5 text-xs text-danger/90 break-words">
             {{ keyError }}
           </p>
@@ -399,6 +416,7 @@ import { ref, reactive, computed, watch } from 'vue';
 import BaseModal from '@/components/common/BaseModal.vue';
 import UpdateSection from '@/components/updates/UpdateSection.vue';
 import FontSettings from './FontSettings.vue';
+import AsrSettings from './AsrSettings.vue';
 import TranscriptionDeviceSettings from './TranscriptionDeviceSettings.vue';
 import ModelPicker from './ModelPicker.vue';
 import { useSettingsStore, type SettingsTab } from '@/stores/settingsStore';
@@ -442,6 +460,17 @@ const testOk = ref(false);
 const testResult = ref<string | null>(null);
 const apiKeyDraft = ref('');
 const keyBusy = ref(false);
+const replacingKey = ref(false);
+function cancelReplacement() {
+  replacingKey.value = false;
+  apiKeyDraft.value = '';
+  keyError.value = null;
+}
+function keyMessage(message: string | null) {
+  if (message?.includes('Could not read the saved API key') || message?.includes('keychain')) return t('settings.access');
+  if (providerSelection.value === 'deepseek' && message?.includes('API key was rejected')) return t('settings.rejected');
+  return message ?? '';
+}
 const keyError = ref<string | null>(null);
 
 const providerHost = computed(() => hostFor(localSettings.summary.base_url));
@@ -457,6 +486,7 @@ const providerSelection = computed({
 async function onProviderChange() {
   summaryStore.models = [];
   testResult.value = null;
+  replacingKey.value = false;
   apiKeyDraft.value = '';
   keyError.value = null;
   await save();
@@ -475,13 +505,18 @@ async function testConnection() {
   testing.value = true;
   testResult.value = null;
   summaryStore.models = [];
-  await save();
+  if (!(await save())) {
+    testing.value = false;
+    testOk.value = false;
+    testResult.value = t('asr.failed');
+    return;
+  }
 
   try {
     testOk.value = await summaryStore.probe();
     testResult.value = testOk.value
       ? t('settings.aiFound', { count: summaryStore.models.length })
-      : (summaryStore.error ?? '');
+      : keyMessage(summaryStore.error);
   } finally {
     testing.value = false;
     void summaryStore.refreshStatus();
@@ -494,12 +529,17 @@ async function saveApiKey() {
 
   keyBusy.value = true;
   keyError.value = null;
-  await save();
-
+  if (!(await save())) {
+    keyError.value = t('asr.failed');
+    keyBusy.value = false;
+    return;
+  }
   if (await summaryStore.setApiKey(key)) {
+    replacingKey.value = false;
+    testResult.value = null;
     apiKeyDraft.value = '';
   } else {
-    keyError.value = summaryStore.error;
+    keyError.value = keyMessage(summaryStore.error);
   }
   keyBusy.value = false;
 }
@@ -510,12 +550,13 @@ async function clearApiKey() {
   await save();
 
   if (!(await summaryStore.clearApiKey())) {
-    keyError.value = summaryStore.error;
+    keyError.value = keyMessage(summaryStore.error);
   }
   keyBusy.value = false;
 }
 
 function closeSettings() {
+  replacingKey.value = false;
   apiKeyDraft.value = '';
   keyError.value = null;
   settingsStore.isSettingsOpen = false;

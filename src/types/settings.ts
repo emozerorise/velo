@@ -31,6 +31,7 @@ export interface SubtitleSettings {
 export type TranscriptionDevice = 'auto' | 'gpu' | 'cpu';
 
 export interface TranscriptSettings {
+  asr?: import('@/utils/asr').AsrOptions;
   device: TranscriptionDevice;
   language: string;
   /** Domain vocabulary fed to whisper as its initial prompt. */
