@@ -5,7 +5,7 @@
 รูปแบบอ้างอิงจาก [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 และใช้เลขเวอร์ชันตาม [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
-## [ยังไม่เผยแพร่]
+## [0.13.0] - 2026-12-15
 
 ### เพิ่มเข้ามา
 
@@ -596,6 +596,7 @@
   ในสโตร์มีครบแล้ว แต่ยังไม่มีจุดไหนเรียกใช้ระหว่างเล่น และ `lastPosition`
   ของรายการใน playlist ไม่เคยถูกตั้งค่า
 
+[0.13.0]: https://github.com/emozerorise/velo/releases/tag/v0.13.0
 [0.12.0]: https://github.com/emozerorise/velo/releases/tag/v0.12.0
 [0.11.1]: https://github.com/emozerorise/velo/releases/tag/v0.11.1
 [0.11.0]: https://github.com/emozerorise/velo/releases/tag/v0.11.0
