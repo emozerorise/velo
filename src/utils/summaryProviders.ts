@@ -11,7 +11,7 @@ export function selectSummaryProvider(current: SummarySettings, provider: string
     const base_url = 'https://llm-gateway.igenco.dev/v1';
     const model = current.base_url.trim().replace(/\/+$/, '') === base_url && current.model
       ? current.model
-      : 'gpt-6.1-terra';
+      : 'qwen3-14b';
     return { ...current, provider, base_url, model, context_tokens: IGENCO_CONTEXT_TOKENS };
   }
 

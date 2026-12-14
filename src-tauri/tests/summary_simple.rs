@@ -447,6 +447,51 @@ async fn original_transcript_request_shape_is_complete_without_cloud_calls() {
 }
 
 #[tokio::test]
+#[ignore = "requires a Meet bot QA transcript and local Ollama"]
+async fn caption_bot_live_ollama_summary() {
+    use velo_lib::transcript::Transcript;
+    let path = std::env::var("VELO_CAPTION_QA_SOURCE").expect("specify a local caption transcript");
+    let transcript: Transcript = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(matches!(
+        transcript.model.as_str(),
+        "google-meet-captions" | "google-meet-live-thai"
+    ));
+    assert!(transcript.path.starts_with("meet-captions/"));
+    let settings = SummarySettings {
+        provider: "ollama".into(),
+        base_url: "http://127.0.0.1:11434".into(),
+        model: std::env::var("VELO_CAPTION_QA_MODEL").unwrap_or_else(|_| "qwen3:1.7b".into()),
+        ..Default::default()
+    };
+    let input = JobInput {
+        path: transcript.path,
+        segments: transcript.segments,
+        transcript_language: transcript.language,
+        settings,
+        vocabulary: String::new(),
+        api_key: None,
+    };
+    let cache = SummaryStore::open(std::path::PathBuf::from(
+        std::env::var("VELO_CAPTION_QA_OUTPUT")
+            .expect("specify an isolated summary output directory"),
+    ))
+    .unwrap();
+    let result = pipeline::run_meeting(&cache, &input, &AtomicBool::new(false), |_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(result.source_segments, input.segments.len());
+    assert!(cache.load(&result.path).is_some());
+    eprintln!(
+        "caption QA: {} rows, excerpt fallback = {}",
+        result.source_segments,
+        result
+            .markdown
+            .contains("AI summary could not verify its citations")
+            || result.markdown.contains("สรุป AI ไม่ผ่านการตรวจอ้างอิง"),
+    );
+}
+
+#[tokio::test]
 async fn combination_discards_unsupplied_citations_locally_when_each_block_keeps_a_supplied_one() {
     let model = Model::start(|r, _| {
         if r["messages"][0]["content"]
@@ -559,4 +604,84 @@ async fn builtin_truncated_combination_keeps_complete_excerpts_without_retrying(
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn live_meeting_retries_bad_citations_and_keeps_only_supplied_sources() {
+    let model = Model::start(|_, i| {
+        if i == 0 {
+            Reply::complete("Invented [S000004].")
+        } else {
+            Reply::complete("Confirmed condition [S000001].")
+        }
+    });
+    let mut input = job(model.base.clone(), 1, 5);
+    input.settings.format = SummaryFormat::Meeting;
+    let result = pipeline::run_meeting(
+        &store("meeting-repair"),
+        &input,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(result.markdown.contains("Confirmed condition [00:00]"));
+    assert!(!result.markdown.contains("Invented"));
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn live_meeting_fallback_quotes_the_transcript_and_identifies_the_fallback() {
+    let model = Model::start(|_, _| Reply::complete("An unsupported invented outcome."));
+    let mut input = job(model.base.clone(), 1, 5);
+    input.settings.format = SummaryFormat::Meeting;
+    let result = pipeline::run_meeting(
+        &store("meeting-quotes"),
+        &input,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(result.markdown.contains("Transcript excerpts"));
+    assert!(result
+        .markdown
+        .contains("ROW0: condition only after completion."));
+    assert!(result.markdown.contains("[00:00]"));
+    assert!(!result.markdown.contains("invented outcome"));
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn regenerated_summary_and_clear_survive_reopening_without_removing_transcript() {
+    use velo_lib::transcript::{Transcript, TranscriptStore};
+    let model = Model::start(|r, _| reply(r));
+    let mut input = job(model.base.clone(), 2, 20);
+    let root = std::env::temp_dir().join(format!("velo-reopen-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let summaries = || SummaryStore::open(root.join("summaries")).unwrap();
+    let transcripts = || TranscriptStore::open(root.join("transcripts")).unwrap();
+    let source: Transcript = serde_json::from_value(serde_json::json!({
+        "path": input.path, "model": "typhoon-edge-33m", "language": "th",
+        "created_at": 100, "segments": input.segments,
+        "run": {"elapsed_ms":4820,"mode":"speed","requested_language":"th",
+                "model_fallback":false,"execution":{"device":"cpu","fallback":null}}
+    }))
+    .unwrap();
+    transcripts().save(&source).unwrap();
+    for name in ["first", "replacement"] {
+        input.settings.model = name.into();
+        pipeline::run(&summaries(), &input, &false.into(), |_, _, _| {})
+            .await
+            .unwrap();
+        let saved = summaries().load(&input.path).unwrap();
+        assert_eq!(saved.model, name);
+        assert!(saved.elapsed_ms.is_some());
+    }
+    summaries().delete(&input.path).unwrap();
+    assert!(summaries().load(&input.path).is_none());
+    let kept = transcripts().load(&input.path).unwrap();
+    assert_eq!(kept.run.unwrap().elapsed_ms, 4820);
+    assert_eq!(kept.segments[0].text, input.segments[0].text);
+    std::fs::remove_dir_all(root).unwrap();
 }

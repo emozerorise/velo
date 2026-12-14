@@ -81,7 +81,7 @@
       </div>
 
       <!-- Finished -->
-      <template v-else-if="store.hasSummary">
+      <template v-else-if="store.hasSummary && !reselecting">
         <div
           class="summary-toolbar shrink-0 px-5 py-4 border-b border-fg/10 bg-surface space-y-3"
           :class="{ 'summary-toolbar-reading': reading }"
@@ -110,7 +110,7 @@
               {{ store.summary?.model }}
             </span>
           </div>
-          <div class="flex flex-wrap gap-2 summary-actions">
+          <div v-if="!confirmClear" class="flex flex-wrap gap-2 summary-actions">
             <button
               @click="copy(displayMarkdown)"
             >
@@ -120,7 +120,7 @@
                 copied ? t('summary.copied') : t('summary.copy')
               }}</span>
             </button>
-            <button :disabled="chat.isRunning" @click="regenerate">
+            <button ref="againTrigger" data-testid="regenerate" :disabled="clearBusy" @click="regenerate">
               <RefreshCw class="w-3.5 h-3.5" />
               {{ t('summary.again') }}
             </button>
@@ -160,6 +160,31 @@
                 )
               }}
             </button>
+            <button
+ref="clearTrigger" type="button" data-testid="clear-summary"
+              :disabled="clearBusy" @click="toggleClear(true)">
+              <Trash2 class="size-3.5" aria-hidden="true" />
+              {{ t('summary.clear') }}
+            </button>
+          </div>
+          <div
+v-else role="group" :aria-label="t('summary.clearTitle')"
+            class="flex w-full flex-wrap items-center gap-3 rounded-xl border border-danger/25 bg-danger/5 p-3 text-sm"
+            @keydown.esc.stop.prevent="toggleClear(false)">
+            <div class="min-w-0 flex-1 basis-64">
+              <p class="font-semibold">{{ t('summary.clearTitle') }}</p>
+              <p class="truncate" :title="store.summary?.path">{{ store.summary?.path.split(/[\\/]/).pop() }}</p>
+              <p class="text-xs leading-relaxed text-fg/70">{{ t('summary.clearHint') }}</p>
+              <p v-if="store.discardFailed" role="alert" class="text-danger" data-testid="clear-failed">{{ t('summary.clearFailed') }}</p>
+            </div>
+            <button
+ref="cancelClear" type="button" data-testid="cancel-clear"
+              class="rounded-lg border border-fg/15 px-3 py-2" :disabled="store.discarding"
+              @click="toggleClear(false)">{{ t('summary.cancel') }}</button>
+            <button
+type="button" data-testid="confirm-clear" :disabled="clearBusy"
+              class="rounded-lg bg-danger/15 px-3 py-2 font-semibold text-danger hover:bg-danger/25 disabled:opacity-50"
+              @click="clearSaved">{{ t(store.discarding ? 'summary.clearing' : 'summary.clearConfirm') }}</button>
           </div>
           <p v-if="optionsError" role="alert" class="text-xs text-danger">
             {{ optionsError }}
@@ -281,15 +306,24 @@
 
       <div v-else class="summary-empty">
         <div class="setup-card">
+          <p v-if="cleared" role="status" class="mb-4 text-sm text-accent">{{ t('summary.cleared') }}</p>
+          <button
+            v-if="reselecting" type="button" data-testid="back-to-summary"
+            class="mb-5 inline-flex items-center gap-2 text-sm text-accent"
+            :disabled="settings.summaryOptionsSaving" @click="backToSummary">
+            <ChevronRight class="size-4 rotate-180" aria-hidden="true" />
+            {{ t('summary.backToSaved') }}
+          </button>
           <div class="setup-heading">
             <span class="setup-icon" aria-hidden="true"><AudioLines /></span>
             <div>
-              <h2>{{ t(transcripts.hasTranscript ? 'summary.runSummaryOnly' : 'summary.prepare') }}</h2>
-              <p>{{ t(transcripts.hasTranscript ? 'summary.empty' : 'summary.chooseAction') }}</p>
+              <h2>{{ t(reselecting ? 'summary.chooseAgain' : transcripts.hasTranscript ? 'summary.runSummaryOnly' : 'summary.prepare') }}</h2>
+              <p v-if="reselecting" class="text-sm">{{ t('summary.savedModel', { model: store.summary?.model ?? '—' }) }}</p>
+              <p>{{ t(reselecting ? 'summary.progressKeep' : transcripts.hasTranscript ? 'summary.empty' : 'summary.chooseAction') }}</p>
             </div>
           </div>
 
-          <div v-if="!transcripts.hasTranscript" class="setup-modes" role="group" :aria-label="t('summary.chooseAction')">
+          <div v-if="!reselecting && !transcripts.hasTranscript" class="setup-modes" role="group" :aria-label="t('summary.chooseAction')">
             <button type="button" data-testid="mode-summary" :aria-pressed="!transcriptOnly" @click="transcriptOnly = false">
               <Sparkles aria-hidden="true" />{{ t('summary.run') }}
             </button>
@@ -299,6 +333,12 @@
           </div>
 
           <div v-if="withSummary" class="setup-options">
+            <button v-if="reselecting" type="button" data-testid="change-provider" @click="settings.openSettings('ai')">
+              <SlidersHorizontal aria-hidden="true" />
+              <span>{{ t('summary.changeProvider') }}</span>
+              <bdi class="setup-value truncate">{{ providerHost }}</bdi>
+              <ChevronRight aria-hidden="true" />
+            </button>
             <button
               type="button" data-testid="choose-summary-format" aria-haspopup="dialog"
               :title="t('summary.editPrompt')" @click="promptOpen = true">
@@ -316,7 +356,7 @@
               @click="modelsOpen ? closeModels() : loadModels()">
               <Cpu aria-hidden="true" />
               <span>{{ t('summary.model') }}</span>
-              <span class="setup-value truncate">{{ settings.settings.summary.model || '—' }}</span>
+              <span class="setup-value truncate">{{ selectedModel || '—' }}</span>
               <ChevronDown aria-hidden="true" :class="{ 'rotate-180': modelsOpen }" />
             </button>
           </div>
@@ -331,17 +371,17 @@
                 {{ t('library.retry') }}
               </button>
               <template v-else>
-                <p class="px-3 py-2 text-sm text-fg/70">{{ t('summary.modelDefault') }}</p>
+                <p class="px-3 py-2 text-sm text-fg/70">{{ t(reselecting ? 'summary.modelOnConfirm' : 'summary.modelDefault') }}</p>
                 <div class="max-h-56 overflow-y-auto">
                   <button
                     v-for="name in models" :key="name" type="button"
                     :data-testid="'model-' + name"
-                    :aria-pressed="name === settings.settings.summary.model"
+                    :aria-pressed="name === selectedModel"
                     :disabled="settings.summaryOptionsSaving"
                     class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-accent/5 aria-pressed:bg-accent/10 aria-pressed:text-accent"
                     @click="chooseModel(name)">
                     <span class="break-all">{{ name }}</span>
-                    <CircleCheck v-if="name === settings.settings.summary.model" class="size-5 shrink-0" aria-hidden="true" />
+                    <CircleCheck v-if="name === selectedModel" class="size-5 shrink-0" aria-hidden="true" />
                   </button>
                 </div>
               </template>
@@ -352,16 +392,16 @@
             <ShieldCheck aria-hidden="true" />
             <span v-if="!withSummary">{{ t('summary.transcriptDescription') }}</span>
             <span v-else-if="remote">
-              {{ t(transcripts.hasTranscript ? 'summary.remoteExisting' : 'summary.remoteChained') }}
+              {{ t(reselecting || transcripts.hasTranscript ? 'summary.remoteExisting' : 'summary.remoteChained') }}
               <bdi class="block">{{ providerHost }}</bdi>
             </span>
             <span v-else>{{ t('summary.localNote') }}</span>
           </p>
           <button
             v-if="withSummary" type="button" class="setup-start" data-testid="start-summary"
-            :disabled="settings.summaryOptionsSaving || chat.isRunning || transcripts.isRunning"
-            @click="!chat.isRunning && store.transcribeAndSummarise()">
-            {{ t(transcripts.hasTranscript ? 'summary.startSummary' : 'summary.startBoth') }}
+            :disabled="settings.summaryOptionsSaving || chat.isRunning || transcripts.isRunning || (reselecting && (loadingModels || !selectedModel || blocked))"
+            @click="startSummary">
+            {{ t(reselecting ? 'summary.confirmAgain' : transcripts.hasTranscript ? 'summary.startSummary' : 'summary.startBoth') }}
             <ArrowRight aria-hidden="true" />
           </button>
           <button
@@ -424,6 +464,7 @@ import {
   AlignLeft,
   Clock,
   Pencil,
+  Trash2,
 } from '@lucide/vue';
 import { summaryService } from '@/services/summaryService';
 import SummarySectionBody from './SummarySectionBody.vue';
@@ -466,8 +507,39 @@ const PULL_COMMAND = 'ollama pull qwen3:30b-instruct';
 const copied = ref(false);
 const promptOpen = ref(false);
 const transcriptOnly = ref(false);
-const withSummary = computed(() => transcripts.hasTranscript || !transcriptOnly.value);
-watch(() => player.mediaInfo?.path, () => { transcriptOnly.value = false; });
+const reselecting = ref(false);
+const confirmClear = ref(false);
+const cleared = ref(false);
+const clearTrigger = ref<HTMLButtonElement | null>(null);
+const cancelClear = ref<HTMLButtonElement | null>(null);
+const clearBusy = computed(() => chat.isRunning || transcripts.isRunning || store.isRunning || store.discarding);
+const sourcePath = computed(() => player.mediaInfo?.path);
+watch([sourcePath, () => store.summary, () => store.isRunning], () => {
+  confirmClear.value = false;
+  cleared.value = false;
+});
+async function toggleClear(open: boolean) {
+  if (store.discarding) return;
+  confirmClear.value = open;
+  await nextTick();
+  (open ? cancelClear : clearTrigger).value?.focus();
+}
+async function clearSaved() {
+  if (!confirmClear.value || clearBusy.value) return;
+  const path = sourcePath.value;
+  await store.discard();
+  cleared.value = path === sourcePath.value && !store.summary;
+}
+const againTrigger = ref<HTMLButtonElement | null>(null);
+const draftModel = ref('');
+const blocked = ref(false);
+const selectedModel = computed(() => draftModel.value || settings.settings.summary.model);
+const withSummary = computed(() => reselecting.value || transcripts.hasTranscript || !transcriptOnly.value);
+watch(() => player.mediaInfo?.path, () => {
+  transcriptOnly.value = false;
+  reselecting.value = false;
+  draftModel.value = '';
+});
 const modelTrigger = ref<HTMLButtonElement | null>(null);
 const modelsOpen = ref(false);
 const models = ref<string[]>([]);
@@ -479,10 +551,15 @@ watch([
   () => settings.settings.summary.base_url, () => store.credentialRevision, () => store.isRunning,
 ], () => {
   modelRequest++;
+  loadingModels.value = false;
+  blocked.value = false;
   modelsOpen.value = false;
+  draftModel.value = '';
+  if (reselecting.value && !store.isRunning) void loadModels();
 });
 function closeModels() {
   modelRequest++;
+  loadingModels.value = false;
   modelsOpen.value = false;
   void nextTick(() => modelTrigger.value?.focus());
 }
@@ -490,6 +567,7 @@ async function loadModels() {
   const request = ++modelRequest;
   modelsOpen.value = true;
   loadingModels.value = true;
+  blocked.value = false;
   modelError.value = '';
   models.value = [];
   try {
@@ -497,14 +575,29 @@ async function loadModels() {
     if (request !== modelRequest) return;
     models.value = [...new Set(names.map(name => name.trim()).filter(Boolean))];
     if (!models.value.length) modelError.value = t('summary.noModels');
-  } catch {
-    if (request === modelRequest) modelError.value = t('summary.modelsFailed');
+    if (reselecting.value && models.value.length && !models.value.includes(selectedModel.value)) {
+      blocked.value = true;
+      modelError.value = t('summary.selectAvailable');
+    }
+  } catch (error) {
+    if (request !== modelRequest) return;
+    const message = String((error as { details?: string })?.details ?? error);
+    blocked.value = message.includes('API key was rejected') || message.includes('keychain');
+    modelError.value = message.includes('keychain') ? t('settings.access')
+      : message.includes('API key was rejected') && settings.settings.summary.provider === 'deepseek'
+        ? t('settings.rejected') : t('summary.modelsFailed');
   } finally {
     if (request === modelRequest) loadingModels.value = false;
   }
 }
 async function chooseModel(model: string) {
   if (settings.summaryOptionsSaving) return;
+  if (reselecting.value) {
+    draftModel.value = model;
+    blocked.value = false;
+    modelError.value = '';
+    return closeModels();
+  }
   if (model === settings.settings.summary.model) return closeModels();
   modelError.value = '';
   if (!await settings.saveSummaryOptions({ model })) {
@@ -535,6 +628,10 @@ const isOllama = computed(
 );
 const displayError = computed(() => {
   const error = store.error ?? '';
+  if (error.includes('a factual block has no source citation') ||
+      error.includes('unsupported citation [') || error.includes('no supported summary returned')) {
+    return t('summary.citationFailed');
+  }
   const boundedErrors = {
     summary_work_limit: 'summary.workLimit',
     summary_gateway_invalid_sources: 'summary.gatewayInvalidSources',
@@ -577,9 +674,11 @@ function sectionIcon(kind: SummarySection['kind']) {
   }[kind];
 }
 
-const destination = computed(() => store.status?.base_url ?? settings.settings.summary.base_url);
+const destination = computed(() => reselecting.value
+  ? settings.settings.summary.base_url : store.status?.base_url ?? settings.settings.summary.base_url);
 const providerHost = computed(() => hostFor(destination.value));
-const remote = computed(() => store.status?.remote ?? providerIsRemote(destination.value));
+const remote = computed(() => reselecting.value ? providerIsRemote(destination.value)
+  : store.status?.remote ?? providerIsRemote(destination.value));
 
 const stageLabel = computed(() => {
   const total = Math.max(1, store.mapTotal);
@@ -657,8 +756,39 @@ async function copy(text: string) {
 
 /// Keep the last result until a checked replacement arrives. The transcript
 /// is never redone for a second opinion.
-async function regenerate() {
-  if (chat.isRunning) return;
+function regenerate() {
+  if (chat.isRunning || transcripts.isRunning) return;
+  reselecting.value = true;
+  draftModel.value = '';
+  if (scrollElement.value) scrollElement.value.scrollTop = 0;
+  void loadModels();
+}
+
+function backToSummary() {
+  closeModels();
+  reselecting.value = false;
+  draftModel.value = '';
+  void nextTick(() => againTrigger.value?.focus());
+}
+
+async function startSummary() {
+  if (chat.isRunning || store.isRunning || transcripts.isRunning || settings.summaryOptionsSaving) return;
+  if (!reselecting.value) return store.transcribeAndSummarise();
+  if (!selectedModel.value || loadingModels.value || blocked.value) return;
+  const request = modelRequest;
+  const model = selectedModel.value;
+  if (model !== settings.settings.summary.model) {
+    if (!await settings.saveSummaryOptions({ model })) {
+      modelError.value = t('summary.optionsSaveError');
+      modelsOpen.value = true;
+      return;
+    }
+    void store.refreshStatus();
+  }
+  if (request !== modelRequest || !reselecting.value || chat.isRunning || transcripts.isRunning) return;
+  reselecting.value = false;
+  draftModel.value = '';
+  closeModels();
   await store.summarise();
 }
 

@@ -33,12 +33,13 @@
     class="flex-1 flex flex-col items-center justify-center text-center p-8 gap-4"
   >
     <Download class="w-8 h-8 text-fg/25" />
+    <button class="text-xs text-accent" @click="settings.openSettings('transcript')">{{ t('asr.model') }}</button>
     <div>
       <p class="text-xs font-medium text-fg/80">
         {{ t('transcript.modelMissing') }}
       </p>
       <p class="mt-1.5 text-[11.5px] leading-relaxed text-fg/45">
-        {{ t('transcript.modelExplain', { size: modelSize }) }}
+        {{ store.typhoon ? t('asr.edgeHelp') : t('transcript.modelExplain', { size: modelSize }) }}
       </p>
       <p class="mt-1 text-[11px] text-fg/30">
         {{ t('transcript.modelPrivacy') }}
@@ -47,7 +48,7 @@
 
     <button
       class="w-full h-9 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-white text-[13px] font-semibold transition-all"
-      @click="store.downloadModel()"
+      @click="store.downloadModel(store.typhoon)"
     >
       {{ t('transcript.download') }}
     </button>
@@ -84,7 +85,9 @@
     v-else-if="!store.hasTranscript"
     class="flex-1 flex flex-col items-center justify-center text-center p-8 gap-4"
   >
-    <FileText class="w-8 h-8 text-fg/25" />
+    <button class="text-xs text-accent" @click="settings.openSettings('transcript')">
+      {{ store.typhoon ? 'Typhoon Edge · CPU' : 'Whisper Turbo' }} · {{ t('settings.tab.transcript') }}
+    </button>
     <p class="text-xs text-fg/45 max-w-[15rem]">{{ t('transcript.empty') }}</p>
 
     <div class="w-full text-left">
@@ -112,8 +115,10 @@
     >
       <span>{{ t('transcript.spokenLanguage') }}</span>
       <select
-        v-model="store.language"
+        :disabled="settings.settings.transcript.asr?.model === 'typhoon'"
+        :value="settings.settings.transcript.asr?.model === 'typhoon' ? 'th' : store.language"
         class="flex-1 max-w-[9rem] px-2 py-1.5 rounded-lg bg-fg/[0.07] text-fg/85 text-xs outline-none"
+        @change="store.language = ($event.target as HTMLSelectElement).value"
       >
         <option
           v-for="lang in TRANSCRIPT_LANGUAGES"
@@ -258,10 +263,10 @@
 </template>
 
 <script setup lang="ts">
+import { useSettingsStore } from '@/stores/settingsStore';
 import AudioJobProgress from './AudioJobProgress.vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import {
-  FileText,
   FileAudio,
   Search,
   Copy,
@@ -288,6 +293,7 @@ const props = withDefaults(
   },
 );
 const store = useTranscriptStore();
+const settings = useSettingsStore();
 const { t } = useI18n();
 const player = usePlayerStore();
 const { openFileDialog } = useKeyboardShortcuts();
@@ -307,7 +313,7 @@ const needsModel = computed(
     hasMedia.value &&
     !store.hasTranscript &&
     store.engine !== null &&
-    !store.engine.ready,
+    !(store.typhoon ? store.engine.typhoon_ready : store.engine.ready),
 );
 const modelSize = computed(() => formatBytes(store.engine?.model_bytes ?? 0));
 

@@ -61,6 +61,8 @@ pub struct SubtitleSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscriptSettings {
     #[serde(default)]
+    pub asr: crate::transcript::options::Options,
+    #[serde(default)]
     pub device: crate::transcript::engine::TranscriptionDevice,
     pub language: String,
     /// Domain vocabulary handed to whisper as its initial prompt. Meetings
@@ -75,6 +77,11 @@ impl Default for TranscriptSettings {
             language: "auto".into(),
             prompt: String::new(),
             device: Default::default(),
+            asr: crate::transcript::options::Options {
+                mode: crate::transcript::options::Mode::Auto,
+                model: crate::transcript::options::Recognizer::Auto,
+                ..Default::default()
+            },
         }
     }
 }

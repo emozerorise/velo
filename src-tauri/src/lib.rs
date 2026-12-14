@@ -177,6 +177,8 @@ pub fn run() {
             commands::settings_save,
             commands::history_get,
             commands::history_record,
+            commands::transcript_profile,
+            commands::transcript_stop_profile,
             commands::transcript_engine_status,
             commands::transcript_download_model,
             commands::transcript_cancel_download,

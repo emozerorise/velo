@@ -11,7 +11,18 @@ pub struct TranscriptSegment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunStats {
+    pub elapsed_ms: u64,
+    pub execution: Option<super::engine::ExecutionStatus>,
+    pub mode: super::options::Mode,
+    pub model_fallback: bool,
+    pub requested_language: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Transcript {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunStats>,
     pub path: String,
     /// Language whisper reported, not the one that was requested.
     pub language: String,
@@ -39,6 +50,8 @@ pub struct TranscriptProgress {
 /// binary, so the model is the only piece that can be missing.
 #[derive(Debug, Clone, Serialize)]
 pub struct EngineStatus {
+    pub typhoon_ready: bool,
+    pub typhoon_managed: bool,
     pub ready: bool,
     pub model_path: Option<String>,
     pub model_name: String,

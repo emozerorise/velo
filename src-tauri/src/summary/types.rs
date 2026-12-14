@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Summary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_created_at: Option<u64>,
     /// Kept with the result so changing the next-run preference cannot
     /// reorder an existing custom summary. Older caches are meetings.
     #[serde(default)]

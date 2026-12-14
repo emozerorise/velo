@@ -153,6 +153,10 @@ pub fn read_samples(path: &Path) -> Result<Vec<f32>> {
     let bytes = std::fs::read(path)
         .map_err(|e| VeloError::Storage(format!("Could not read the extracted audio: {}", e)))?;
 
+    decode_wav(&bytes)
+}
+
+pub(super) fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(VeloError::Player("The extracted audio is not a WAV".into()));
     }

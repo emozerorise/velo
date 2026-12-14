@@ -16,6 +16,12 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 const SAMPLE_RATE: usize = 16_000;
 
+fn thread_budget(available: usize, requested: Option<usize>) -> usize {
+    requested
+        .unwrap_or_else(|| available.saturating_sub(1))
+        .clamp(1, available.max(1))
+}
+
 /// whisper only conditions on its initial prompt for the first 30-second
 /// window, but a meeting's vocabulary matters just as much an hour in.
 /// Feeding the audio in chunks and re-supplying the prompt for each one
@@ -128,14 +134,14 @@ pub enum TranscriptionDevice {
     Cpu,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FallbackReason {
     NoGpu,
     GpuFailed,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExecutionStatus {
     pub gpu_name: Option<String>,
     pub device: TranscriptionDevice,
@@ -158,6 +164,31 @@ pub fn transcribe_with_fallback(
     device: TranscriptionDevice,
     on_device: DeviceFn,
 ) -> Result<(String, Vec<TranscriptSegment>)> {
+    transcribe_configured(
+        model,
+        samples,
+        language,
+        prompt,
+        cancel,
+        on_progress,
+        device,
+        &Default::default(),
+        on_device,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn transcribe_configured(
+    model: &Path,
+    samples: &[f32],
+    language: &str,
+    prompt: &str,
+    cancel: &Arc<AtomicBool>,
+    on_progress: ProgressFn,
+    device: TranscriptionDevice,
+    options: &super::options::Options,
+    on_device: DeviceFn,
+) -> Result<(String, Vec<TranscriptSegment>)> {
     if cancel.load(Ordering::Relaxed) {
         return Err(VeloError::Player("Transcription cancelled".into()));
     }
@@ -177,6 +208,7 @@ pub fn transcribe_with_fallback(
                 cancel,
                 on_progress.clone(),
                 selected,
+                options,
                 |name| {
                     on_device(ExecutionStatus {
                         device: TranscriptionDevice::Gpu,
@@ -236,8 +268,8 @@ fn choose_gpu<D, N>(
         .map(|(_, gpu)| gpu)
 }
 
-fn preferred_gpu() -> Result<(i32, String)> {
-    let (index, name) = choose_gpu(devices(), |device| {
+fn gpu_info() -> Result<(i32, String, usize)> {
+    let (index, (name, memory)) = choose_gpu(devices(), |device| {
         let (mut free, mut total) = (0, 0);
         // SAFETY: ggml owns these registered devices and their description strings.
         let name = unsafe {
@@ -246,13 +278,20 @@ fn preferred_gpu() -> Result<(i32, String)> {
                 .to_string_lossy()
                 .into_owned()
         };
-        (total, name)
+        (total, (name, total))
     })
     .ok_or(VeloError::GpuUnavailable)?;
     Ok((
         i32::try_from(index).map_err(|_| VeloError::GpuUnavailable)?,
         name,
+        memory,
     ))
+}
+
+pub fn print_gpu() {
+    if let Ok((_, name, memory)) = gpu_info() {
+        println!("{}", serde_json::json!([name, memory]));
+    }
 }
 
 pub(super) fn run_with_fallback<T>(
@@ -323,6 +362,8 @@ pub fn transcribe_with_device(
         on_progress,
         CHUNK_SECONDS,
         device,
+        None,
+        false,
         |_| {},
     )
 }
@@ -348,6 +389,8 @@ pub fn transcribe_chunked(
         on_progress,
         chunk_seconds,
         TranscriptionDevice::Auto,
+        None,
+        false,
         |_| {},
     )
 }
@@ -362,6 +405,8 @@ pub(super) fn transcribe_chunked_with_device(
     on_progress: ProgressFn,
     chunk_seconds: usize,
     device: TranscriptionDevice,
+    requested_threads: Option<usize>,
+    vad: bool,
     on_gpu: impl FnOnce(String),
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     if samples.is_empty() {
@@ -379,7 +424,7 @@ pub(super) fn transcribe_chunked_with_device(
     }
     // File Auto has already resolved to Gpu here. Dictation uses Auto directly.
     let gpu_name = if cfg!(windows) && device == TranscriptionDevice::Gpu {
-        let (index, name) = preferred_gpu()?;
+        let (index, name, _) = gpu_info()?;
         context_params.gpu_device(index);
         Some(name)
     } else {
@@ -412,9 +457,10 @@ pub(super) fn transcribe_chunked_with_device(
         on_gpu(name);
     }
 
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(1).max(1))
-        .unwrap_or(4);
+    // Preserve the historical four-thread fallback after reserving one core.
+    let available = std::thread::available_parallelism().map_or(5, usize::from);
+    let threads = thread_budget(available, requested_threads);
+    tracing::info!("Whisper decoder threads = {threads}");
 
     let chunk_len = chunk_seconds.max(1) * SAMPLE_RATE;
     let total_samples = samples.len() as f64;
@@ -423,13 +469,14 @@ pub(super) fn transcribe_chunked_with_device(
     let mut segments = Vec::new();
     let mut detected = String::new();
 
-    for (index, chunk) in samples.chunks(chunk_len).enumerate() {
+    for span in super::vad::ranges(samples, chunk_len, vad) {
+        let chunk = &samples[span.clone()];
         if cancel.load(Ordering::Relaxed) {
             return Err(VeloError::Player("Transcription cancelled".into()));
         }
 
-        let chunk_start = (index * chunk_len) as f64 / SAMPLE_RATE as f64;
-        let done_before = (index * chunk_len) as f64 / total_samples;
+        let chunk_start = span.start as f64 / SAMPLE_RATE as f64;
+        let done_before = span.start as f64 / total_samples;
         let chunk_share = chunk.len() as f64 / total_samples;
 
         let mut params = FullParams::new(SamplingStrategy::BeamSearch {
@@ -541,6 +588,15 @@ mod fallback_tests {
 
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn thread_budget_bounds() {
+        assert_eq!(thread_budget(1, None), 1);
+        assert_eq!(thread_budget(8, None), 7);
+        assert_eq!(thread_budget(8, Some(2)), 2);
+        assert_eq!(thread_budget(2, Some(4)), 2);
+        assert_eq!(thread_budget(8, Some(0)), 1);
+    }
 
     #[test]
     fn cpu_mode_never_probes_or_attempts_gpu() {
