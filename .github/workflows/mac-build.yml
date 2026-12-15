@@ -65,7 +65,7 @@ jobs:
           echo "c2df1d2a227eeb519032798b88ce46f768a19ed786824e057409fbd1ec56d80f  $archive" | shasum -a 256 -c -
           tar -xzf "$archive" Velo.app/Contents/Frameworks
           libs="$stage/Velo.app/Contents/Frameworks"
-          lipo -verify_arch x86_64 "$libs/libmpv.2.dylib"
+          lipo "$libs/libmpv.2.dylib" -verify_arch x86_64
           test "$(otool -D "$libs/libmpv.2.dylib" | tail -1)" = '@executable_path/../Frameworks/libmpv.2.dylib'
           ln -s "$libs/libmpv.2.dylib" "$stage/libmpv.dylib"
           echo "LIBRARY_PATH=$stage${LIBRARY_PATH:+:$LIBRARY_PATH}" >> "$GITHUB_ENV"
