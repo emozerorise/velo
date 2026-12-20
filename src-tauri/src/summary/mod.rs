@@ -12,6 +12,7 @@ pub mod credentials;
 mod evidence;
 pub mod evidence_pipeline;
 mod generation;
+mod igenco_meeting;
 mod names;
 mod parts;
 pub mod pipeline;
@@ -87,6 +88,23 @@ pub fn is_local(base_url: &str) -> bool {
     ) || host.ends_with(".localhost")
 }
 
+fn resolve_key(settings: &SummarySettings, key: Result<Option<String>>) -> Result<Option<String>> {
+    // Stock Ollama runs without credentials even on desktops with no keyring.
+    // Preserve working keys and surface lookup failures for every other endpoint.
+    match key {
+        Err(VeloError::Summary(_))
+            if settings.provider == "ollama"
+                && matches!(
+                    settings.base_url.trim_end_matches('/'),
+                    "http://localhost:11434" | "http://127.0.0.1:11434" | "http://[::1]:11434"
+                ) =>
+        {
+            Ok(None)
+        }
+        other => other,
+    }
+}
+
 impl SummaryState {
     pub fn new(app_handle: &tauri::AppHandle) -> Result<Self> {
         Ok(Self {
@@ -103,7 +121,7 @@ impl SummaryState {
             model: settings.model.clone(),
             configured: !settings.base_url.trim().is_empty() && !settings.model.trim().is_empty(),
             remote: !is_local(&settings.base_url),
-            has_key: self.credentials.has(&settings.base_url)?,
+            has_key: self.load_api_key(settings)?.is_some(),
         })
     }
 
@@ -112,7 +130,7 @@ impl SummaryState {
     /// transcription when the server is not up.
     pub async fn probe(&self, settings: &SummarySettings) -> Result<Vec<String>> {
         let dialect = transport::dialect_for(&settings.provider);
-        let key = self.credentials.get(&settings.base_url)?;
+        let key = self.load_api_key(settings)?;
         transport::list_models(dialect.as_ref(), &settings.base_url, key.as_deref()).await
     }
 
@@ -125,7 +143,7 @@ impl SummaryState {
     }
 
     pub fn load_api_key(&self, settings: &SummarySettings) -> Result<Option<String>> {
-        self.credentials.get(&settings.base_url)
+        resolve_key(settings, self.credentials.get(&settings.base_url))
     }
 
     pub fn cancel(&self) {
@@ -140,6 +158,7 @@ impl SummaryState {
         input: JobInput,
         lease: JobLease,
         live_meeting: bool,
+        source_created_at: u64,
     ) -> Result<()> {
         if input.segments.is_empty() {
             return Err(VeloError::InvalidParameter(
@@ -171,7 +190,15 @@ impl SummaryState {
             let _lease = lease;
             let _cleanup = cleanup;
             let path = input.path.clone();
-            let result = run_job(&app, &store, &input, &cancel, live_meeting).await;
+            let result = run_job(
+                &app,
+                &store,
+                &input,
+                &cancel,
+                live_meeting,
+                source_created_at,
+            )
+            .await;
 
             match result {
                 Ok(summary) => {
@@ -244,6 +271,7 @@ async fn run_job(
     input: &JobInput,
     cancel: &Arc<AtomicBool>,
     live_meeting: bool,
+    source_created_at: u64,
 ) -> Result<Summary> {
     let progress = |stage: &str, done: usize, total: usize| {
         let _ = app.emit(
@@ -257,16 +285,51 @@ async fn run_job(
         );
     };
 
-    if live_meeting {
-        pipeline::run_meeting(store, input, cancel, progress).await
-    } else {
-        pipeline::run(store, input, cancel, progress).await
-    }
+    pipeline::run_internal(
+        store,
+        input,
+        cancel,
+        progress,
+        live_meeting,
+        Some(source_created_at),
+    )
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_local_ollama_can_continue_without_a_keyring() {
+        let unavailable = || Err(VeloError::Summary("no keychain".into()));
+        let mut settings = SummarySettings::default();
+        for url in [
+            "http://localhost:11434",
+            "http://127.0.0.1:11434/",
+            "http://[::1]:11434",
+        ] {
+            settings.base_url = url.into();
+            assert_eq!(resolve_key(&settings, unavailable()).unwrap(), None);
+            assert_eq!(
+                resolve_key(&settings, Ok(Some("saved".into())))
+                    .unwrap()
+                    .as_deref(),
+                Some("saved")
+            );
+        }
+        for url in [
+            "https://api.deepseek.com",
+            "http://localhost:11434.example.com",
+            "http://127.0.0.1:8080",
+        ] {
+            settings.base_url = url.into();
+            assert!(resolve_key(&settings, unavailable()).is_err());
+        }
+        settings.base_url = "http://localhost:11434".into();
+        settings.provider = "openai".into();
+        assert!(resolve_key(&settings, unavailable()).is_err());
+    }
 
     #[test]
     fn deepseek_gets_room_for_notes_and_a_complete_summary_without_changing_local_limits() {

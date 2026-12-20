@@ -433,8 +433,12 @@ async fn rejected_input(mut response: reqwest::Response) -> bool {
     input_limit(&String::from_utf8_lossy(&bytes))
 }
 
-fn client(timeout: Duration) -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn client(timeout: Duration, base_url: &str) -> Result<reqwest::Client> {
+    // Loopback summaries must not traverse a system HTTP proxy.
+    let builder = reqwest::Client::builder();
+    let local = reqwest::Url::parse(base_url)
+        .is_ok_and(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+    if local { builder.no_proxy() } else { builder }
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -523,7 +527,7 @@ async fn list_models_inner(
     base_url: &str,
     api_key: Option<&str>,
 ) -> Result<Vec<String>> {
-    let mut request = client(PROBE_TIMEOUT)?.get(dialect.models_url(base_url));
+    let mut request = client(PROBE_TIMEOUT, base_url)?.get(dialect.models_url(base_url));
     if let Some(key) = api_key {
         request = request.bearer_auth(key);
     }
@@ -566,6 +570,31 @@ pub async fn stream_chat(
         &mut None,
         on_text,
         on_thinking,
+    )
+    .await
+    .map_err(legacy_error)
+}
+
+pub(super) async fn ollama_structured(
+    base_url: &str,
+    api_key: Option<&str>,
+    req: &ChatRequest,
+    format: Value,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    let mut body = Ollama.body(req);
+    body["format"] = format;
+    body["options"]["temperature"] = json!(0);
+    stream_body(
+        &Ollama,
+        base_url,
+        api_key,
+        body,
+        &req.model,
+        CancelSignal::Legacy(cancel),
+        &mut None,
+        |_| {},
+        || {},
     )
     .await
     .map_err(legacy_error)
@@ -692,7 +721,7 @@ async fn stream_body(
     mut on_text: impl FnMut(&str),
     mut on_thinking: impl FnMut(),
 ) -> Result<String> {
-    let mut request = client(REQUEST_TIMEOUT)?
+    let mut request = client(REQUEST_TIMEOUT, base_url)?
         .post(dialect.chat_url(base_url))
         .json(&body);
     if let Some(key) = api_key {

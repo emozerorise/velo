@@ -41,7 +41,7 @@
             />
           </div>
           <div v-if="index === active" class="detail">
-            <p v-if="index === 1">{{ t("job.local") }}</p>
+            <p v-if="index === 1">{{ t("job.local", { model: edge ? "Typhoon Edge" : "Whisper" }) }}</p>
             <p v-if="index === 0 && store.cloud?.partial" class="cloud">
               <CloudDownload
                 class="size-4 shrink-0 mt-0.5"
@@ -134,7 +134,13 @@ const title = computed(() => {
     });
   return t("summary.extracting");
 });
+const edge = computed(() =>
+  !store.isRunning && store.transcript
+    ? store.transcript.model === "typhoon-edge-33m"
+    : store.typhoon,
+);
 const device = computed(() => {
+  if (edge.value) return "Typhoon Edge · CPU";
   const status = store.execution;
   if (!status || (status.device === "gpu" && !status.gpu_name))
     return t("job.devicePending");

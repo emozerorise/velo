@@ -61,6 +61,8 @@ export const useSummaryStore = defineStore('summary', () => {
   const mapped = ref(0);
   const mapTotal = ref(0);
   const error = ref<string | null>(null);
+  const discarding = ref(false);
+  const discardFailed = ref(false);
   const credentialRevision = ref(0);
 
   let unlistenFunctions: (() => void)[] = [];
@@ -78,7 +80,9 @@ export const useSummaryStore = defineStore('summary', () => {
     return (
       summary.value !== null &&
       current !== undefined &&
-      summary.value.source_segments !== current
+      (summary.value.source_segments !== current ||
+        (summary.value.source_created_at != null &&
+          summary.value.source_created_at !== transcripts.transcript?.created_at))
     );
   });
 
@@ -112,7 +116,9 @@ export const useSummaryStore = defineStore('summary', () => {
     return transcripts.captionSource?.path ?? player.mediaInfo?.path ?? null;
   }
 
+  let preflight = 0;
   function resetJob() {
+    preflight++;
     estimate.value = clock.sample('', -1);
     stage.value = null;
     chained.value = false;
@@ -196,6 +202,7 @@ export const useSummaryStore = defineStore('summary', () => {
     try {
       status.value = await summaryService.status();
     } catch (e) {
+      status.value = null;
       console.error('Failed to read summary status:', e);
     }
   }
@@ -227,11 +234,14 @@ export const useSummaryStore = defineStore('summary', () => {
   }
 
   /** Reachability check that doubles as the model picker's source. */
-  async function probe(): Promise<boolean> {
+  async function probe(ticket?: number): Promise<boolean> {
     try {
-      models.value = await summaryService.probe();
+      const available = await summaryService.probe();
+      if (ticket !== undefined && ticket !== preflight) return false;
+      models.value = available;
       return true;
     } catch (e) {
+      if (ticket !== undefined && ticket !== preflight) return false;
       error.value = errorMessage(e);
       return false;
     }
@@ -239,7 +249,9 @@ export const useSummaryStore = defineStore('summary', () => {
 
   async function loadForCurrentMedia() {
     const generation = ++loadGeneration;
+    if (stage.value === 'checking') resetJob();
     summary.value = null;
+    discardFailed.value = false;
     streamed.value = '';
     error.value = null;
 
@@ -261,7 +273,7 @@ export const useSummaryStore = defineStore('summary', () => {
 
   async function summarise() {
     const path = currentPath();
-    if (!path || isRunning.value) return;
+    if (!path || discarding.value || isRunning.value) return;
 
     error.value = null;
     streamed.value = '';
@@ -285,7 +297,7 @@ export const useSummaryStore = defineStore('summary', () => {
   /// rather than after an hour of transcription that cannot be used.
   async function transcribeAndSummarise() {
     const path = currentPath();
-    if (!path || isRunning.value || transcripts.isRunning) return;
+    if (!path || discarding.value || isRunning.value || transcripts.isRunning) return;
 
     error.value = null;
 
@@ -295,10 +307,10 @@ export const useSummaryStore = defineStore('summary', () => {
     }
 
     stage.value = 'checking';
-    if (!(await probe())) {
-      stage.value = null;
-      return;
-    }
+    const ticket = ++preflight;
+    const ready = await probe(ticket);
+    if (ticket !== preflight) return;
+    if (!ready || path !== currentPath()) return resetJob();
 
     chained.value = true;
     stage.value = 'extracting';
@@ -345,21 +357,26 @@ export const useSummaryStore = defineStore('summary', () => {
     if (!transcripts.captionSource) player.seekAbsolute(seconds);
   }
 
-  /// Drops the stored summary. The transcript is untouched, so writing a new
-  /// summary reruns draft/review rather than another hour of transcription.
   async function discard() {
     const path = currentPath();
-    if (!path) return;
-    const generation = ++loadGeneration;
+    if (!path || summary.value?.path !== path || discarding.value ||
+        isRunning.value || transcripts.isRunning) return;
 
+    discarding.value = true;
+    discardFailed.value = false;
+    const generation = ++loadGeneration;
     try {
       await summaryService.remove(path);
-    } catch (e) {
-      console.error('Failed to clear summary:', e);
-    }
-    if (generation === loadGeneration && path === currentPath()) {
-      summary.value = null;
-      streamed.value = '';
+      if (generation === loadGeneration && path === currentPath()) {
+        summary.value = null;
+        streamed.value = '';
+        error.value = null;
+      }
+    } catch {
+      if (generation === loadGeneration && path === currentPath())
+        discardFailed.value = true;
+    } finally {
+      discarding.value = false;
     }
   }
 
@@ -392,6 +409,8 @@ export const useSummaryStore = defineStore('summary', () => {
     summarise,
     transcribeAndSummarise,
     cancel,
+    discarding,
+    discardFailed,
     discard,
     jumpTo,
   };

@@ -1,6 +1,6 @@
 [package]
 name = "velo"
-version = "0.12.0"
+version = "0.13.0"
 description = "Fast, lightweight open-source video player"
 authors = ["Velo Contributors"]
 edition = "2021"
@@ -27,7 +27,6 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-getrandom = "0.4"
 httparse = "1.10"
 tokio = { version = "1.38", features = ["sync", "rt", "macros", "time"] }
 parking_lot = "0.12"
@@ -37,6 +36,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 raw-window-handle = "0.6"
 # whisper.cpp compiled into the binary, so a release needs no external tools.
 whisper-rs = { version = "0.16", features = ["tracing_backend", "raw-api"] }
+getrandom = "0.4"
+typhoon-asr = { version = "=0.1.1", default-features = false }
+sha2 = "0.10"
+rayon = "1"
 # Model download on first use. reqwest is already in the tree via Tauri.
 reqwest = { version = "0.13", features = ["stream", "json"] }
 futures-util = { version = "0.3", default-features = false }
@@ -46,6 +49,7 @@ rubato = { version = "=0.16.2", default-features = false }
 keyring = "4.2"
 # Whitespace is not a word boundary in Thai; count quoted excerpts locally.
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 
 
 # Each desktop platform compiles its GPU backend; whisper retains CPU fallback.

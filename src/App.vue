@@ -217,6 +217,7 @@ onMounted(async () => {
   await chatStore.initListeners();
   await dictationStore.initListeners();
   await settingsStore.loadSettings();
+  void transcriptStore.measure();
   await useLibraryStore().initialize();
   void updates.start();
 });

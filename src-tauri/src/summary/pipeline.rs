@@ -1,7 +1,7 @@
 //! Model-written prose with local source-reference checks and one atomic save.
 use super::{
     generation::{check_cancel, Generation},
-    names,
+    igenco_meeting, names,
     parts::{self, SourceSnapshot},
     prompt, validation, JobInput, Summary, SummaryStore,
 };
@@ -56,7 +56,7 @@ pub async fn run(
     cancel: &AtomicBool,
     progress: impl Fn(&str, usize, usize),
 ) -> Result<Summary> {
-    run_internal(store, input, cancel, progress, false).await
+    run_internal(store, input, cancel, progress, false, None).await
 }
 
 pub async fn run_meeting(
@@ -65,7 +65,7 @@ pub async fn run_meeting(
     cancel: &AtomicBool,
     progress: impl Fn(&str, usize, usize),
 ) -> Result<Summary> {
-    run_internal(store, input, cancel, progress, true).await
+    run_internal(store, input, cancel, progress, true, None).await
 }
 
 fn transcript_excerpts(rows: &[TranscriptSegment], thai: bool) -> Option<String> {
@@ -115,13 +115,15 @@ fn transcript_excerpts(rows: &[TranscriptSegment], thai: bool) -> Option<String>
     Some(result)
 }
 
-async fn run_internal(
+pub(super) async fn run_internal(
     store: &SummaryStore,
     input: &JobInput,
     cancel: &AtomicBool,
     progress: impl Fn(&str, usize, usize),
     live_meeting: bool,
+    source_created_at: Option<u64>,
 ) -> Result<Summary> {
+    let started = std::time::Instant::now();
     check_cancel(cancel)?;
     let snapshot = SourceSnapshot::new(&input.segments, &input.settings.base_url)?;
     let mut resolved = input.clone();
@@ -138,7 +140,13 @@ async fn run_internal(
     let mut excerpts = false;
     let all = snapshot.packet(std::slice::from_ref(&(0..snapshot.len())))?;
     let mut direct_limited = false;
-    let direct = if session.fits(&all.text, false, false) {
+    let thai_gateway = igenco_meeting::enabled(&resolved.settings);
+    let budget = if thai_gateway {
+        igenco_meeting::budget(all.text.len())
+    } else {
+        usize::MAX
+    };
+    let direct = if all.text.len() <= budget && session.fits(&all.text, false, false) {
         progress("writing_summary", 0, 1);
         match session.generate(&all.text, &all.labels, false, false).await {
             Ok(text) => Some(text),
@@ -163,10 +171,16 @@ async fn run_internal(
         None
     };
     let markdown = if let Some(text) = direct {
-        text
+        if thai_gateway {
+            igenco_meeting::assemble(&[text])
+        } else {
+            text
+        }
     } else {
-        let mut pending =
-            parts::partition(&snapshot, |packet| session.fits(&packet.text, true, false))?;
+        let mut pending = parts::partition(&snapshot, |packet| {
+            (packet.text.len() <= budget || packet.labels.len() == 1)
+                && session.fits(&packet.text, true, false)
+        })?;
         if direct_limited && pending.len() == 1 {
             pending = Vec::from(parts::split(&snapshot, &pending[0], 1, |packet| {
                 session.fits(&packet.text, true, false)
@@ -206,52 +220,56 @@ async fn run_internal(
         }
         parts::validate_coverage(&pending, &snapshot)?;
         progress("assembling_summary", 0, 1);
-        // One combination, never a recursive reduction or an AI approval gate.
-        match session
-            .generate(&notes.join("\n\n"), &labels, false, true)
-            .await
-        {
-            Ok(text) => text,
-            Err(VeloError::Summary(code))
-                if (can_split(&code) || code == "summary_gateway_invalid_sources")
-                    && resolved.settings.format
-                        != crate::storage::settings_store::SummaryFormat::Custom =>
+        if thai_gateway {
+            igenco_meeting::assemble(&notes)
+        } else {
+            // One combination, never a recursive reduction or an AI approval gate.
+            match session
+                .generate(&notes.join("\n\n"), &labels, false, true)
+                .await
             {
-                // Completed excerpts are useful on their own. Keep every word
-                // when a single final answer fails validation or cannot fit; never recursively
-                // summarize the summaries or reuse a truncated final response.
-                let thai = resolved.settings.language == "th";
-                let key_points = resolved.settings.format
-                    == crate::storage::settings_store::SummaryFormat::KeyPoints;
-                let (prefix, level) = match (key_points, thai) {
-                    (true, true) => ("## ประเด็นสำคัญ\n\n", "###"),
-                    (true, false) => ("## Key points\n\n", "###"),
-                    (false, _) => ("", "##"),
-                };
-                tracing::debug!(
-                    parts = notes.len(),
-                    reason = code,
-                    "assembled complete excerpts locally"
-                );
-                format!(
-                    "{prefix}{}",
-                    notes
-                        .iter()
-                        .enumerate()
-                        .map(|(i, text)| format!(
-                            "{level} {} {}\n\n{text}",
-                            if thai {
-                                "ช่วงที่"
-                            } else {
-                                "Part"
-                            },
-                            i + 1
-                        ))
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
-                )
+                Ok(text) => text,
+                Err(VeloError::Summary(code))
+                    if (can_split(&code) || code == "summary_gateway_invalid_sources")
+                        && resolved.settings.format
+                            != crate::storage::settings_store::SummaryFormat::Custom =>
+                {
+                    // Completed excerpts are useful on their own. Keep every word
+                    // when a single final answer fails validation or cannot fit; never recursively
+                    // summarize the summaries or reuse a truncated final response.
+                    let thai = resolved.settings.language == "th";
+                    let key_points = resolved.settings.format
+                        == crate::storage::settings_store::SummaryFormat::KeyPoints;
+                    let (prefix, level) = match (key_points, thai) {
+                        (true, true) => ("## ประเด็นสำคัญ\n\n", "###"),
+                        (true, false) => ("## Key points\n\n", "###"),
+                        (false, _) => ("", "##"),
+                    };
+                    tracing::debug!(
+                        parts = notes.len(),
+                        reason = code,
+                        "assembled complete excerpts locally"
+                    );
+                    format!(
+                        "{prefix}{}",
+                        notes
+                            .iter()
+                            .enumerate()
+                            .map(|(i, text)| format!(
+                                "{level} {} {}\n\n{text}",
+                                if thai {
+                                    "ช่วงที่"
+                                } else {
+                                    "Part"
+                                },
+                                i + 1
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("\n\n")
+                    )
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
         }
     };
     progress("checking_references", 0, 1);
@@ -265,6 +283,8 @@ async fn run_internal(
     validation::validate(&markdown, &labels).map_err(VeloError::Summary)?;
     check_cancel(cancel)?;
     let summary = Summary {
+        elapsed_ms: Some(started.elapsed().as_millis() as u64),
+        source_created_at,
         format: resolved.settings.format,
         meeting_detail: if prompt::detailed_meeting(&resolved.settings) {
             crate::storage::settings_store::MeetingDetail::Detailed

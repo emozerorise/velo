@@ -388,7 +388,7 @@ onBeforeUnmount(stopPreview);
             <p class="hint">{{ t('meeting.prepareWhisperHint') }}</p>
             <p v-if="transcription.modelError" class="text-danger text-xs" role="alert">{{ transcription.modelError }}</p>
           </div>
-          <button v-if="!transcription.isDownloading" type="button" class="plain" :disabled="store.active" @click="transcription.downloadModel">{{ t('meeting.downloadWhisper') }}</button>
+          <button v-if="!transcription.isDownloading" type="button" class="plain" :disabled="store.active" @click="transcription.downloadModel(false)">{{ t('meeting.downloadWhisper') }}</button>
           <button v-else type="button" class="plain" @click="transcription.cancelDownload">{{ t('meeting.cancel') }}</button>
         </div>
         <label class="check"><input v-model="allowed" type="checkbox" />{{ t('meeting.notice') }}</label>

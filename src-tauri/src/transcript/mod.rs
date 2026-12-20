@@ -3,7 +3,12 @@
 
 pub mod audio;
 mod cloud;
+pub mod edge;
 pub mod engine;
+pub mod options;
+pub mod profile;
+mod vad;
+use options::{Options, Recognizer};
 pub mod model;
 pub mod store;
 pub mod types;
@@ -23,6 +28,7 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 pub struct TranscriptState {
+    pub profiling: Arc<AtomicBool>,
     pub store: Arc<TranscriptStore>,
     pub app_data_dir: PathBuf,
     /// The one transcription allowed to run at a time, with its cancel flag.
@@ -53,6 +59,7 @@ impl TranscriptState {
             .map_err(|e| VeloError::Storage(format!("Could not get app data dir: {}", e)))?;
 
         Ok(Self {
+            profiling: Arc::new(AtomicBool::new(false)),
             store: Arc::new(TranscriptStore::new(app_handle)?),
             app_data_dir,
             active: Mutex::new(None),
@@ -63,6 +70,10 @@ impl TranscriptState {
     pub fn engine_status(&self) -> EngineStatus {
         let model_path = model::resolve(&self.app_data_dir);
         EngineStatus {
+            typhoon_managed: edge::resolve(&self.app_data_dir)
+                .is_some_and(|p| p == self.app_data_dir.join("typhoon-edge-33m"))
+                && std::env::var_os("VELO_TYPHOON_MODEL").is_none(),
+            typhoon_ready: edge::resolve(&self.app_data_dir).is_some(),
             ready: model_path.is_some(),
             model_path: model_path.map(|p| p.to_string_lossy().into_owned()),
             model_name: model::MODEL_FILE.to_string(),
@@ -74,7 +85,7 @@ impl TranscriptState {
 
     /// Delete the downloaded model. Refuses while it is in use, since the
     /// running job would keep working off a file the user thinks is gone.
-    pub fn remove_model(&self) -> Result<u64> {
+    pub fn remove_model(&self, typhoon: bool) -> Result<u64> {
         if self.active.lock().is_some() {
             return Err(VeloError::InvalidParameter(
                 "A transcription is still running".into(),
@@ -86,6 +97,9 @@ impl TranscriptState {
             ));
         }
 
+        if typhoon {
+            return edge::install::remove(&self.app_data_dir);
+        }
         model::remove(&self.app_data_dir)
     }
 
@@ -103,7 +117,7 @@ impl TranscriptState {
 
     /// Fetch the model, reporting bytes as they arrive. Errors if one is
     /// already on its way, so two panels cannot race for the same file.
-    pub async fn download_model(&self, app: AppHandle) -> Result<()> {
+    pub async fn download_model(&self, app: AppHandle, typhoon: bool) -> Result<()> {
         let cancel = {
             let mut download = self.download.lock();
             if download.is_some() {
@@ -117,13 +131,17 @@ impl TranscriptState {
         };
 
         let progress_app = app.clone();
-        let result = model::download(&self.app_data_dir, cancel, move |received, total| {
+        let progress = move |received, total| {
             let _ = progress_app.emit(
                 "velo://transcript-model-progress",
                 ModelProgress { received, total },
             );
-        })
-        .await;
+        };
+        let result = if typhoon {
+            edge::install::download(&self.app_data_dir, cancel, progress).await
+        } else {
+            model::download(&self.app_data_dir, cancel, progress).await
+        };
 
         *self.download.lock() = None;
 
@@ -150,6 +168,7 @@ impl TranscriptState {
         language: String,
         prompt: String,
         device: engine::TranscriptionDevice,
+        mut options: Options,
         lease: JobLease,
     ) -> Result<()> {
         let store = self.store.clone();
@@ -161,9 +180,30 @@ impl TranscriptState {
             ));
         }
 
-        let model = model::resolve(&self.app_data_dir).ok_or_else(|| {
-            VeloError::InvalidParameter("The speech model has not been downloaded yet".into())
-        })?;
+        let edge = edge::resolve(&self.app_data_dir);
+        options.resolve(language == "th", edge.is_some())?;
+        let resolve = |kind| {
+            if kind == Recognizer::Typhoon {
+                edge.clone()
+            } else {
+                model::resolve(&self.app_data_dir)
+            }
+        };
+        let original = options.model;
+        let model = resolve(original)
+            .or_else(|| {
+                let other = options.backup(&language)?;
+                let path = resolve(other)?;
+                options.model = other;
+                options.threads = Some(if other == Recognizer::Typhoon { 2 } else { 4 });
+                Some(path)
+            })
+            .ok_or_else(|| {
+                VeloError::InvalidParameter("The speech model has not been downloaded yet".into())
+            })?;
+        if original != options.model {
+            notify_model_change(&app, &media_path, options.model);
+        }
 
         let cancel = Arc::new(AtomicBool::new(false));
         *active = Some(ActiveJob {
@@ -192,6 +232,8 @@ impl TranscriptState {
                     &language,
                     &prompt,
                     device,
+                    &options,
+                    original != options.model,
                     &wav,
                     &cancel,
                 );
@@ -256,6 +298,13 @@ fn app_state(app: &AppHandle) -> Option<tauri::State<'_, TranscriptState>> {
     app.try_state::<TranscriptState>()
 }
 
+fn notify_model_change(app: &AppHandle, path: &str, model: Recognizer) {
+    let _ = app.emit(
+        "velo://transcript-model-fallback",
+        serde_json::json!({"path":path,"model":model}),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_job(
     app: &AppHandle,
@@ -265,9 +314,12 @@ fn run_job(
     language: &str,
     prompt: &str,
     device: engine::TranscriptionDevice,
+    options: &Options,
+    mut fallback: bool,
     wav: &std::path::Path,
     cancel: &Arc<AtomicBool>,
 ) -> Result<Transcript> {
+    let started = std::time::Instant::now();
     let emit = {
         let app = app.clone();
         let path = media_path.to_string();
@@ -295,37 +347,95 @@ fn run_job(
         let emit = emit.clone();
         Arc::new(move |p| emit("transcribing", p, None))
     };
-    let (detected, segments) = engine::transcribe_with_fallback(
-        model,
-        &samples,
-        language,
-        prompt,
-        cancel,
-        transcribe_progress,
-        device,
-        {
-            let app = app.clone();
-            let path = media_path.to_string();
-            Arc::new(move |status| {
-                let _ = app.emit(
-                    "velo://transcript-device",
-                    TranscriptDeviceEvent {
-                        path: path.clone(),
-                        status,
-                    },
-                );
-            })
-        },
-    )?;
-
+    let mut selected = options.clone();
+    let mut current = model.to_path_buf();
+    let execution = Arc::new(Mutex::new(None));
+    let (detected, segments, vocabulary, typhoon) = loop {
+        let options = &selected;
+        let vocabulary = options.vocabulary(prompt);
+        let typhoon = options.model == Recognizer::Typhoon;
+        let result = engine::transcribe_configured(
+            &current,
+            &samples,
+            if language == "th-en" { "th" } else { language },
+            if typhoon { prompt } else { &vocabulary },
+            cancel,
+            transcribe_progress.clone(),
+            if typhoon {
+                engine::TranscriptionDevice::Cpu
+            } else {
+                device
+            },
+            options,
+            {
+                let app = app.clone();
+                let path = media_path.to_string();
+                let execution = execution.clone();
+                Arc::new(move |status| {
+                    *execution.lock() = Some(status.clone());
+                    let _ = app.emit(
+                        "velo://transcript-device",
+                        TranscriptDeviceEvent {
+                            path: path.clone(),
+                            status,
+                        },
+                    );
+                })
+            },
+        );
+        match result {
+            Ok((detected, segments)) => break (detected, segments, vocabulary, typhoon),
+            Err(error) => {
+                let Some(backup) = options.backup(language) else {
+                    return Err(error);
+                };
+                if fallback || cancel.load(Ordering::Relaxed) {
+                    return Err(error);
+                }
+                let Some(state) = app_state(app) else {
+                    return Err(error);
+                };
+                let alternative = if typhoon {
+                    model::resolve(&state.app_data_dir)
+                } else {
+                    edge::resolve(&state.app_data_dir)
+                };
+                let Some(path) = alternative else {
+                    return Err(error);
+                };
+                current = path;
+                selected.model = backup;
+                selected.threads = Some(if typhoon { 4 } else { 2 });
+                fallback = true;
+                notify_model_change(app, media_path, backup);
+            }
+        }
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(VeloError::Player("Transcription cancelled".into()));
+    }
+    if segments.is_empty() && (selected.vad || typhoon) {
+        return Err(VeloError::Player("No speech detected".into()));
+    }
     let transcript = Transcript {
+        run: Some(types::RunStats {
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            mode: options.mode,
+            model_fallback: fallback,
+            execution: execution.lock().clone(),
+            requested_language: language.into(),
+        }),
         path: media_path.to_string(),
         language: detected,
-        model: model
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        prompt: prompt.to_string(),
+        model: if typhoon {
+            "typhoon-edge-33m".into()
+        } else {
+            current
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        },
+        prompt: vocabulary,
         created_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())

@@ -51,7 +51,29 @@ jobs:
           shared-key: mac-bundle-${{ matrix.target }}
           save-if: ${{ !inputs.attach }}
 
+      # Intel Homebrew now builds the mpv dependency tree from source and
+      # conflicts with the runner's Python. Pin the previously shipped ABI.
+      - name: Prepare verified Intel playback libraries
+        if: matrix.arch == 'x64'
+        run: |
+          set -euo pipefail
+          command -v cmake
+          stage=$(mktemp -d)
+          cd "$stage"
+          archive=Velo_0.12.0_x64.app.tar.gz
+          curl -fsSL --retry 3 "https://github.com/emozerorise/velo/releases/download/v0.12.0/$archive" -o "$archive"
+          echo "c2df1d2a227eeb519032798b88ce46f768a19ed786824e057409fbd1ec56d80f  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" Velo.app/Contents/Frameworks
+          libs="$stage/Velo.app/Contents/Frameworks"
+          lipo "$libs/libmpv.2.dylib" -verify_arch x86_64
+          test "$(otool -D "$libs/libmpv.2.dylib" | tail -1)" = '@executable_path/../Frameworks/libmpv.2.dylib'
+          ln -s "$libs/libmpv.2.dylib" "$stage/libmpv.dylib"
+          echo "LIBRARY_PATH=$stage${LIBRARY_PATH:+:$LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "MPV_NO_PKG_CONFIG=1" >> "$GITHUB_ENV"
+          echo "INTEL_FRAMEWORKS=$libs" >> "$GITHUB_ENV"
+
       - name: Install build dependencies
+        if: matrix.arch != 'x64'
         run: |
           brew install mpv pkg-config cmake dylibbundler
           mpv_lib="$(brew --prefix mpv)/lib"
@@ -74,7 +96,18 @@ jobs:
       # Velo links libmpv dynamically, so a plain build points at the build
       # machine's Homebrew prefix and cannot start anywhere else. Copy the
       # whole dependency graph into the bundle and rewrite the install names.
+      - name: Bundle pinned Intel libraries
+        if: matrix.arch == 'x64'
+        run: |
+          set -euo pipefail
+          mkdir -p "$APP/Contents/Frameworks"
+          cp -R "$INTEL_FRAMEWORKS/" "$APP/Contents/Frameworks/"
+          otool -L "$APP/Contents/MacOS/velo" | grep -F '@executable_path/../Frameworks/libmpv.2.dylib'
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+
       - name: Bundle libmpv and its dependencies
+        if: matrix.arch != 'x64'
         run: |
           set -euo pipefail
           dylibbundler --overwrite-dir --bundle-deps --no-codesign \

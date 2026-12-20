@@ -81,6 +81,7 @@ fn source_for_mode(id: &str, rows: Vec<Caption>, audio: bool) -> Result<Transcri
     }
     segments.sort_by(|left, right| left.start.total_cmp(&right.start));
     Ok(Transcript {
+        run: None,
         path: format!("{CAPTION_PREFIX}{id}"),
         model: if audio { AUDIO_MODEL } else { CAPTION_MODEL }.into(),
         language: if audio { "th" } else { "auto" }.into(),

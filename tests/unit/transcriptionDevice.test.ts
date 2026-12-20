@@ -232,5 +232,96 @@ it("renders separate measured phases, cloud hints, confirmed Metal and an indete
   expect(summary.match(/aria-valuenow="100"/g)).toHaveLength(2);
   expect(summary.match(/aria-valuenow=/g)).toHaveLength(2);
   expect(summary).not.toContain("Google Drive");
+  useSettingsStore().settings.transcript.asr = {
+    model: "typhoon", threads: 2, vad: true, enabled: false, dictionary: [],
+  };
+  store.execution = { device: "cpu", fallback: null };
+  const typhoon = await render("transcribing");
+  expect(typhoon).toContain("Typhoon Edge · CPU");
+  expect(typhoon).not.toContain("Whisper");
+  expect(await render("writing_summary")).toContain("Typhoon Edge · CPU");
   setLocale("th");
+});
+
+it("forwards the selected model, silence gate, threads and pronunciations without changing device settings", async () => {
+  const settings = useSettingsStore();
+  const store = useTranscriptStore();
+  settings.settings.transcript.asr = {
+    model: "typhoon", vad: true, threads: 2, enabled: true,
+    dictionary: [{ text: "API", spoken: ["เอพีไอ"] }],
+  };
+  expect(store.typhoon).toBe(true);
+  await store.generate();
+  expect(invoke).toHaveBeenCalledWith("transcript_generate", {
+    path, language: "auto", prompt: "", device: "auto",
+    options: settings.settings.transcript.asr,
+  });
+});
+
+it("sends the measured winner to the worker while retaining automatic settings", async () => {
+  const settings = useSettingsStore();
+  const store = useTranscriptStore();
+  settings.settings.transcript.asr = {
+    mode: "auto", model: "auto", vad: true, threads: null, enabled: false, dictionary: [],
+  };
+  settings.settings.transcript.language = "th";
+  invoke.mockImplementation(async (name) => {
+    if (name === "transcript_profile") return {
+      sample_ms: 20000, available: 8 * 1024 ** 3, gpu: ["Metal", 0],
+      trials: [
+        { model: "typhoon", device: "cpu", threads: 2, ok: true, ms: 200, peak: 300000000 },
+        { model: "whisper", device: "gpu", threads: 4, ok: true, ms: 2000, peak: 800000000 },
+      ],
+    };
+    return { ready: true, typhoon_ready: true, downloading: false };
+  });
+  await store.refreshEngine();
+  await store.measure();
+  expect(store.typhoon).toBe(false);
+  await store.generate();
+  expect(invoke).toHaveBeenCalledWith("transcript_generate", expect.objectContaining({
+    device: "gpu", options: expect.objectContaining({model: "whisper", threads: 4, mode: "auto"}),
+  }));
+  expect(settings.settings.transcript.asr.model).toBe("auto");
+});
+
+it("restores measured steps and never mixes a previous summary into a new total", async () => {
+  const { useSummaryStore } = await import("@/stores/summaryStore");
+  const source = useTranscriptStore();
+  const summary = useSummaryStore();
+  invoke.mockResolvedValueOnce({
+    path, model: "typhoon-edge-33m", segments: [], created_at: 42,
+    run: {
+      elapsed_ms: 4820, mode: "speed", requested_language: "th", model_fallback: false,
+      execution: { device: "cpu", fallback: null },
+    },
+  }).mockResolvedValueOnce({
+    path, model: "deepseek-flash", markdown: "Notes", created_at: 44,
+    source_created_at: 42, source_segments: 0, elapsed_ms: 2100,
+  });
+  await source.loadForCurrentMedia();
+  await summary.loadForCurrentMedia();
+  const render = () => renderToString(createSSRApp(TranscriptionDeviceStatus).use(getActivePinia()!));
+  const html = await render();
+  for (const value of ["Typhoon Edge 33M", "CPU", "4.82", "deepseek-flash", "2.10", "6.92"])
+    expect(html).toContain(value);
+  source.transcript!.created_at++;
+  expect(summary.isStale).toBe(true);
+  expect(await render()).not.toContain("run-total");
+  expect(await render()).not.toContain("deepseek-flash");
+  delete summary.summary!.source_created_at;
+  expect(await render()).not.toContain("run-total");
+});
+
+it("cancels a start queued behind a device measurement", async () => {
+  const store = useTranscriptStore();
+  let finish!: () => void;
+  invoke.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const measuring = store.measure();
+  const job = store.generate();
+  await store.cancel();
+  finish();
+  await Promise.all([measuring, job]);
+  expect(store.isRunning).toBe(false);
+  expect(invoke.mock.calls.some(([name]) => name === "transcript_generate")).toBe(false);
 });

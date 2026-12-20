@@ -190,6 +190,19 @@ describe('the transcribe-and-summarise chain', () => {
     invoke.mockClear();
   });
 
+  it('ignores a cancelled probe even when a second run is already checking', async () => {
+    let finish!: (value: string[]) => void;
+    const store = useSummaryStore();
+    invoke.mockImplementationOnce(() => new Promise<string[]>(resolve => { finish = resolve; }));
+    const pending = store.transcribeAndSummarise();
+    await store.cancel();
+    const retry = store.transcribeAndSummarise();
+    finish(['old-model']);
+    await Promise.all([pending, retry]);
+    expect(store.models).toEqual(['qwen3:8b']);
+    expect(invoke.mock.calls.filter(([name]) => name === 'transcript_generate')).toHaveLength(1);
+  });
+
   it('stops before transcribing when the model server is unreachable', async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === 'summary_probe') throw 'Could not reach the model server';
