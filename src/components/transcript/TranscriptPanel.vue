@@ -49,9 +49,18 @@
             )
           }}
         </h1>
+        <button
+          class="ml-auto shrink-0 inline-flex items-center gap-1.5 p-1.5 rounded-lg text-accent hover:bg-accent/10"
+          :title="t('meeting.title')"
+          :aria-label="t('meeting.title')"
+          @click="meeting.open()"
+        >
+          <Radio class="w-4 h-4" aria-hidden="true" />
+          <span class="hidden sm:inline text-xs">{{ t('meeting.title') }}</span>
+        </button>
         <span
-          v-if="player.duration > 0"
-          class="ml-auto font-mono text-xs text-fg/35"
+          v-if="!store.captionSource && player.duration > 0"
+          class="font-mono text-xs text-fg/35"
           >{{ formatTime(player.duration) }}</span
         >
       </header>
@@ -87,7 +96,7 @@
           reading &&
           (workspace.view !== 'summary' ||
             !summaries.hasSummary ||
-            !player.mediaInfo)
+            !hasSource)
         "
         class="workspace-heading shrink-0 px-6 sm:px-8 pt-6 pb-4 bg-surface"
       >
@@ -121,11 +130,11 @@
         id="workspace-summary"
         class="workspace-reader flex-1 min-h-0 flex flex-col bg-surface"
       >
-        <WorkspaceWelcome v-if="!player.mediaInfo" ref="welcome" />
-        <p v-if="!player.mediaInfo" class="sr-only" aria-live="polite">
+        <WorkspaceWelcome v-if="!hasSource" ref="welcome" />
+        <p v-if="!hasSource" class="sr-only" aria-live="polite">
           {{ welcomeAnnouncement }}
         </p>
-        <div v-show="!!player.mediaInfo" class="flex-1 min-h-0 flex flex-col">
+        <div v-show="hasSource" class="flex-1 min-h-0 flex flex-col">
           <SummaryTab
             :expanded="reading"
             :reading="reading"
@@ -142,8 +151,8 @@
                 </button>
               </div>
               <InlineChat
-                v-show="workspace.chatVisible && !chatFolded && !!player.mediaInfo"
-                :visible="workspace.chatVisible && !chatFolded && !!player.mediaInfo"
+                v-show="workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource"
+                :visible="workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource"
                 :scroll-element="scrollElement"
                 :inline-only="workspace.chatInline"
                 @close="closeChat"
@@ -154,7 +163,7 @@
           </SummaryTab>
         </div>
       </div>
-      <PlayerShelf :video-element="videoElement" @close="focusTool('player')" />
+      <PlayerShelf v-if="!store.captionSource" :video-element="videoElement" @close="focusTool('player')" />
     </div>
     <WorkspaceRail ref="rail" @welcome-chat="focusWelcome" />
   </section>
@@ -164,7 +173,7 @@
 import { useLibraryStore } from '@/stores/libraryStore';
 const library = useLibraryStore();
 import { computed, nextTick, ref, watch } from 'vue';
-import { ChevronDown, MessageCircle, FileAudio, FileText, Maximize2, PanelLeft, X } from '@lucide/vue';
+import { ChevronDown, MessageCircle, FileAudio, FileText, Maximize2, PanelLeft, Radio, X } from '@lucide/vue';
 import TranscriptTab from './TranscriptTab.vue';
 import TranscriptionDeviceStatus from './TranscriptionDeviceStatus.vue';
 import SummaryTab from './SummaryTab.vue';
@@ -183,6 +192,8 @@ import { toolMayClose } from '@/utils/toolKeyboard';
 import { useWorkspaceLayout } from '@/composables/useWorkspaceLayout';
 import { useVideoMask } from '@/composables/useVideoMask';
 import type { WorkspaceTool } from '@/types/workspace';
+import { useMeetingStore } from '@/stores/meetingStore';
+const meeting = useMeetingStore();
 const store = useTranscriptStore();
 const player = usePlayerStore();
 const workspace = useWorkspaceStore();
@@ -196,7 +207,7 @@ watch(() => player.mediaInfo?.path, () => {
 // A fresh result (including a cached one) opens the conversation in place.
 // Ending a cancelled or failed job leaves the previous conversation alone.
 watch(() => summaries.summary, (result) => {
-  if (!result?.markdown || result.path !== player.mediaInfo?.path || summaries.isRunning) return;
+  if (store.captionSource || !result?.markdown || result.path !== player.mediaInfo?.path || summaries.isRunning) return;
   historyContext.value = false;
   chatFolded.value = false;
   workspace.showSummaryChat();
@@ -213,8 +224,9 @@ watch(() => summaries.isRunning, (running) => {
 });
 const { t } = useI18n();
 const reading = computed(() => workspace.mode === 'reading');
-const currentTitle = computed(
-  () => player.mediaInfo?.path ? library.displayName(player.mediaInfo.path) : t('workspace.noFile'),
+const hasSource = computed(() => !!store.captionSource || !!player.mediaInfo);
+const currentTitle = computed(() => store.captionSource?.title ??
+  (player.mediaInfo?.path ? library.displayName(player.mediaInfo.path) : t('workspace.noFile')),
 );
 const sidebarOpen = ref(false);
 const sidebarToggle = ref<HTMLButtonElement>();

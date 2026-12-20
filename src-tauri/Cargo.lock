@@ -5823,6 +5823,7 @@ dependencies = [
  "cpal",
  "futures-util",
  "getrandom 0.4.3",
+ "httparse",
  "icu_segmenter",
  "keyring",
  "minisign-verify",

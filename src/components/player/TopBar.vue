@@ -42,6 +42,10 @@
         <ListVideo class="w-[18px] h-[18px]" />
       </IconButton>
 
+      <IconButton :title="t('meeting.title')" size="md" @click="meeting.open()">
+        <Radio class="w-[18px] h-[18px]" />
+      </IconButton>
+
       <IconButton
         :title="t('topbar.settings')"
         size="md"
@@ -57,7 +61,7 @@
 import { useLibraryStore } from '@/stores/libraryStore';
 const library = useLibraryStore();
 import { computed } from 'vue';
-import { Info, ListVideo, Settings, Captions } from '@lucide/vue';
+import { Info, ListVideo, Settings, Captions, Radio } from '@lucide/vue';
 import IconButton from '@/components/common/IconButton.vue';
 import { usePlayerStore } from '@/stores/playerStore';
 import { usePlaylistStore } from '@/stores/playlistStore';
@@ -65,6 +69,8 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranscriptStore } from '@/stores/transcriptStore';
 import { useI18n } from '@/composables/useI18n';
 
+import { useMeetingStore } from '@/stores/meetingStore';
+const meeting = useMeetingStore();
 const playerStore = usePlayerStore();
 const playlistStore = usePlaylistStore();
 const settingsStore = useSettingsStore();

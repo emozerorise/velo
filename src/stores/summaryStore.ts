@@ -113,7 +113,7 @@ export const useSummaryStore = defineStore('summary', () => {
   const estimate = ref<Estimate | null>(null);
 
   function currentPath(): string | null {
-    return player.mediaInfo?.path ?? null;
+    return transcripts.captionSource?.path ?? player.mediaInfo?.path ?? null;
   }
 
   let preflight = 0;
@@ -301,7 +301,7 @@ export const useSummaryStore = defineStore('summary', () => {
 
     error.value = null;
 
-    if (transcripts.hasTranscript) {
+    if (transcripts.hasTranscript || transcripts.captionSource) {
       await summarise();
       return;
     }
@@ -354,7 +354,7 @@ export const useSummaryStore = defineStore('summary', () => {
   }
 
   function jumpTo(seconds: number) {
-    player.seekAbsolute(seconds);
+    if (!transcripts.captionSource) player.seekAbsolute(seconds);
   }
 
   async function discard() {

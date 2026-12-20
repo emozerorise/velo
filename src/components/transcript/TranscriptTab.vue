@@ -305,7 +305,7 @@ const listEl = ref<HTMLElement | null>(null);
 useReadingScroll(listEl, () => props.reading);
 const rows = new Map<number, HTMLElement>();
 
-const hasMedia = computed(() => player.mediaInfo !== null);
+const hasMedia = computed(() => player.mediaInfo !== null || !!store.captionSource);
 // `engine` is null only until the first status call returns; showing the
 // download prompt before then would flash it at someone who has the model.
 const needsModel = computed(
