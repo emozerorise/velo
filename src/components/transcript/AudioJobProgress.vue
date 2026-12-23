@@ -41,7 +41,7 @@
             />
           </div>
           <div v-if="index === active" class="detail">
-            <p v-if="index === 1">{{ t("job.local") }}</p>
+            <p v-if="index === 1">{{ t("job.local", { model: edge ? "Typhoon Edge" : "Whisper" }) }}</p>
             <p v-if="index === 0 && store.cloud?.partial" class="cloud">
               <CloudDownload
                 class="size-4 shrink-0 mt-0.5"
@@ -134,7 +134,13 @@ const title = computed(() => {
     });
   return t("summary.extracting");
 });
+const edge = computed(() =>
+  !store.isRunning && store.transcript
+    ? store.transcript.model === "typhoon-edge-33m"
+    : store.typhoon,
+);
 const device = computed(() => {
+  if (edge.value) return "Typhoon Edge · CPU";
   const status = store.execution;
   if (!status || (status.device === "gpu" && !status.gpu_name))
     return t("job.devicePending");
@@ -166,7 +172,7 @@ function valueLabel(index: number) {
   container-type: inline-size;
 }
 .job {
-  @apply w-full max-w-[704px] m-auto rounded-3xl border border-fg/10 bg-surface p-8 text-fg shadow-sm;
+  @apply w-full max-w-[650px] m-auto rounded-2xl border border-fg/10 bg-surface p-8 text-fg shadow-sm;
 }
 header,
 .line,
@@ -176,13 +182,13 @@ footer,
   @apply flex items-center gap-3;
 }
 .symbol {
-  @apply grid size-14 shrink-0 place-items-center rounded-2xl bg-accent/10 text-accent;
+  @apply grid size-12 shrink-0 place-items-center rounded-xl bg-fg/5 text-fg;
 }
 .symbol svg {
   @apply size-7;
 }
 h2 {
-  @apply text-2xl font-semibold leading-snug break-words;
+  @apply text-[22px] font-semibold leading-snug break-words;
 }
 .muted,
 .detail {

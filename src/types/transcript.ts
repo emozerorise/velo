@@ -5,6 +5,13 @@ export interface TranscriptSegment {
 }
 
 export interface Transcript {
+  run?: {
+    elapsed_ms: number;
+    execution: TranscriptExecution | null;
+    mode: 'auto' | 'speed' | 'detail' | 'manual';
+    requested_language: string;
+    model_fallback: boolean;
+  };
   path: string;
   language: string;
   model: string;
@@ -45,6 +52,8 @@ export interface TranscriptError {
 }
 
 export interface TranscriptEngineStatus {
+  typhoon_ready?: boolean;
+  typhoon_managed?: boolean;
   /** whisper is compiled in; only the model can be missing. */
   ready: boolean;
   model_path: string | null;

@@ -431,6 +431,32 @@ describe('summary-first workspace tools', () => {
     view.unmount();
   });
 
+  it('highlights literal matches and lets the reader cancel before removing a transcript', async () => {
+    vi.stubGlobal("Document", class {});
+    vi.stubGlobal("ShadowRoot", class {});
+    loaded();
+    vi.stubGlobal('HTMLElement', TestNode);
+    vi.stubGlobal('document', { activeElement: null });
+    const store = useTranscriptStore();
+    store.transcript!.segments[0].text = 'ประเมิน [A] และ [a]';
+    const view = mountView(TranscriptTab, { reading: true, visible: true }, getActivePinia()!);
+    const search = view.find('transcript-search');
+    search.value = '[a]';
+    search.trigger('input');
+    await nextTick();
+    expect(view.nodes().filter(n => n.tagName === 'MARK').map(n => n.text)).toEqual(['[A]', '[a]']);
+    view.find('clear-search').trigger('click');
+    await nextTick();
+    expect(view.nodes().some(n => n.text === 'Other topic')).toBe(true);
+    view.find('redo-transcript').trigger('click');
+    await nextTick();
+    view.find('cancel-redo').trigger('click');
+    await nextTick();
+    expect(view.find('redo-transcript').props['aria-expanded']).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it('reader_search_scroll_survives_tool_changes', async () => {
     loaded();
     vi.stubGlobal('HTMLElement', TestNode);

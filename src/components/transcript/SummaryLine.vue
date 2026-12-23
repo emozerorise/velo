@@ -1,11 +1,11 @@
 <template>
-  <div class="whitespace-pre-wrap break-words">
+  <span class="block whitespace-pre-wrap break-words">
     <template v-for="(part, index) in prose" :key="index">
       <strong v-if="part.type === 'bold'" class="font-semibold text-fg/95">{{ part.text }}</strong>
       <template v-else>{{ part.text }}</template>
     </template>
-  </div>
-  <div v-if="showTimestamps && citations.length" class="flex flex-wrap gap-1.5 mt-2 select-none">
+  </span>
+  <span v-if="showTimestamps && citations.length" class="flex flex-wrap gap-1.5 mt-2 select-none">
     <button
       v-for="part in visibleCitations"
       :key="part.seconds"
@@ -21,12 +21,14 @@
       v-if="extraCount > 0"
       class="rounded-md px-2 py-0.5 text-xs text-accent hover:bg-accent/15 focus-visible:outline focus-visible:outline-accent"
       :aria-expanded="expanded"
-      :aria-label="expanded ? t('summary.fewerTimes') : t('summary.moreTimes', { count: extraCount })"
+      :aria-label="
+        expanded ? t('summary.fewerTimes') : t('summary.moreTimes', { count: extraCount })
+      "
       @click="expanded = !expanded"
     >
       {{ expanded ? t('summary.fewerTimes') : `+${extraCount}` }}
     </button>
-  </div>
+  </span>
 </template>
 
 <script setup lang="ts">
@@ -38,7 +40,15 @@ import { useI18n } from '@/composables/useI18n';
 const props = withDefaults(defineProps<{ parts: InlinePart[]; showTimestamps?: boolean }>(), {
   showTimestamps: false,
 });
-const prose = computed(() => props.parts.filter((part) => part.type !== 'stamp'));
+const prose = computed(() => {
+  // Moving citations to the end can bring two spaces together.
+  const words = props.parts.filter((part) => part.type !== 'stamp');
+  return words.map((part, i) =>
+    words[i - 1]?.text.endsWith(' ') && part.text.startsWith(' ')
+      ? { ...part, text: part.text.trimStart() }
+      : part,
+  );
+});
 const expanded = ref(false);
 const previewCount = 1;
 const citations = computed(() => {

@@ -25,6 +25,7 @@ describe("summary format editor controls", () => {
     const summarise = vi.spyOn(useSummaryStore(), "transcribeAndSummarise").mockResolvedValue();
     const transcribe = vi.spyOn(useTranscriptStore(), "generate").mockResolvedValue();
     const view = mountView(SummaryTab, {}, getActivePinia()!);
+    view.find("speech-model").trigger("change", { target: { value: "typhoon" } });
     view.find("mode-transcript").trigger("click");
     await nextTick();
     expect(view.find("mode-transcript").props["aria-pressed"]).toBe(true);
@@ -32,12 +33,12 @@ describe("summary format editor controls", () => {
     expect(transcribe).not.toHaveBeenCalled();
     expect(summarise).not.toHaveBeenCalled();
     view.find("start-transcript").trigger("click");
-    expect(transcribe).toHaveBeenCalledOnce();
+    expect(transcribe).toHaveBeenCalledWith("typhoon");
     expect(summarise).not.toHaveBeenCalled();
     view.find("mode-summary").trigger("click");
     await nextTick();
     view.find("start-summary").trigger("click");
-    expect(summarise).toHaveBeenCalledOnce();
+    expect(summarise).toHaveBeenCalledWith("typhoon");
     view.find("choose-summary-format").trigger("click");
     await nextTick();
     expect(view.nodes().some(node => node.props.name === "summary-format")).toBe(true);

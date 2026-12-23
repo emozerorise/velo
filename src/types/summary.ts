@@ -1,6 +1,8 @@
 import type { MeetingDetail, SummaryFormat } from './settings';
 
 export interface Summary {
+  elapsed_ms?: number;
+  source_created_at?: number;
   /** Older caches predate format selection and use the meeting layout. */
   format?: SummaryFormat;
   meeting_detail?: MeetingDetail;

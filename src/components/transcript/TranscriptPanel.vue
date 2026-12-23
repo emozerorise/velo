@@ -2,11 +2,10 @@
   <section
     v-show="store.isPanelOpen"
     class="workspace fixed inset-y-0 right-0 z-40 flex pointer-events-auto text-fg"
-    :class="
-      reading
-        ? 'inset-x-0'
-        : 'w-[26rem] max-w-[50vw] border-l border-fg/10 shadow-2xl'
-    "
+    :class="[
+      reading ? 'inset-x-0' : 'w-[26rem] max-w-[50vw] border-l border-fg/10 shadow-2xl',
+      { 'meeting-reader': reading, 'library-collapsed': libraryCollapsed && reading },
+    ]"
     :aria-label="t('workspace.summaryTitle')"
     @keydown.space.stop
   >
@@ -17,52 +16,93 @@
         :aria-label="t('workspace.closePlaylist')"
         @click="sidebarOpen = false"
       />
-      <ReadingSidebar :open="sidebarOpen" @close="sidebarOpen = false" />
+      <ReadingSidebar
+        v-show="workspace.narrow || !libraryCollapsed"
+        data-testid="reader-library"
+        reader
+        :home="!hasSource && workspace.view === 'summary'"
+        :open="sidebarOpen"
+        @collapse="collapseLibrary"
+        @home="goHome"
+        @live="meeting.open()"
+        @close="sidebarOpen = false"
+      />
     </template>
-    <div class="workspace-content flex-1 min-w-0 min-h-0 flex flex-col">
-      <header
-        v-if="reading"
-        data-tauri-drag-region
-        class="workspace-header h-[70px] shrink-0 flex items-center gap-3 px-6 border-b border-fg/10 bg-surface"
-      >
+    <div class="workspace-content isolate overflow-hidden flex-1 min-w-0 min-h-0 flex flex-col">
+      <header v-if="reading" class="meeting-bar workspace-header" data-tauri-drag-region>
         <button
           ref="sidebarToggle"
-          class="sidebar-toggle p-1.5 rounded-lg text-fg/65 hover:text-fg"
-          :aria-label="t('playlist.title')"
-          :aria-expanded="sidebarOpen"
+          class="icon sidebar-toggle"
+          :aria-label="t('reader.library')"
+          :aria-expanded="workspace.narrow ? sidebarOpen : !libraryCollapsed"
           @click="toggleSidebar"
         >
-          <PanelLeft class="w-5 h-5" />
+          <PanelLeft />
         </button>
-        <FileAudio class="w-4 h-4 text-fg/45 shrink-0" aria-hidden="true" />
-        <span
-          class="workspace-file-title truncate text-base text-fg/60"
-          :title="currentTitle"
-          >{{ currentTitle }}</span
-        >
-        <h1 class="compact-view-title truncate text-base font-semibold">
-          {{
-            t(
-              workspace.view === 'summary'
-                ? 'workspace.summaryTitle'
-                : 'transcript.title',
-            )
-          }}
-        </h1>
-        <button
-          class="ml-auto shrink-0 inline-flex items-center gap-1.5 p-1.5 rounded-lg text-accent hover:bg-accent/10"
-          :title="t('meeting.title')"
-          :aria-label="t('meeting.title')"
-          @click="meeting.open()"
-        >
-          <Radio class="w-4 h-4" aria-hidden="true" />
-          <span class="hidden sm:inline text-xs">{{ t('meeting.title') }}</span>
-        </button>
-        <span
-          v-if="!store.captionSource && player.duration > 0"
-          class="font-mono text-xs text-fg/35"
-          >{{ formatTime(player.duration) }}</span
-        >
+        <WorkspaceRail v-if="!readerMode" ref="rail" horizontal @welcome-chat="focusWelcome" />
+        <template v-else>
+          <nav class="views" :aria-label="t('reader.views')">
+            <button
+              :aria-pressed="workspace.view === 'summary' && !conversation"
+              @click="selectView('summary')"
+            >
+              <FileText />{{ t('reader.summary') }}
+            </button>
+            <button
+              data-testid="tool-transcript"
+              :aria-pressed="workspace.view === 'transcript'"
+              @click="selectView('transcript')"
+            >
+              <AudioLines />{{ t('transcript.title') }}
+            </button>
+            <button
+              v-if="!store.captionSource"
+              data-testid="tool-chat"
+              :aria-pressed="conversation"
+              @click="selectView('chat')"
+            >
+              <MessageCircle />{{ t('reader.chat') }}
+            </button>
+          </nav>
+          <span class="flex-1" data-tauri-drag-region />
+          <button
+            v-if="!store.captionSource"
+            ref="playerToggle"
+            class="listen"
+            data-testid="tool-player"
+            :aria-pressed="workspace.playerOpen"
+            aria-controls="workspace-player"
+            :title="t(workspace.playerOpen ? 'reader.hide' : 'workspace.playerTitle')"
+            :aria-label="t('workspace.playerTitle')"
+            @click="workspace.togglePlayer"
+          >
+            <Headphones /><span>{{ t('workspace.playerTitle') }}</span>
+          </button>
+          <button class="pdf" aria-haspopup="dialog" :aria-label="t('reader.export')" @click="pdfOpen = true">
+            <Download /><span>{{ t('reader.export') }}</span>
+          </button>
+          <button
+            class="icon copy"
+            :aria-label="t('summary.copy')"
+            :title="t('summary.copy')"
+            @click="summaryTab?.copySummary()"
+          >
+            <Check v-if="summaryTab?.copied" /><Copy v-else />
+          </button>
+          <button
+            ref="moreToggle"
+            class="icon"
+            :aria-expanded="tools"
+            :aria-label="t('reader.more')"
+            :title="t('reader.more')"
+            @click="
+              selectView('summary');
+              tools = !tools;
+            "
+          >
+            <Ellipsis />
+          </button>
+        </template>
       </header>
       <header
         v-else
@@ -70,11 +110,7 @@
       >
         <FileText class="w-4 h-4 text-accent" aria-hidden="true" />
         <span class="text-sm font-medium text-fg/90">{{
-          t(
-            workspace.view === 'summary'
-              ? 'workspace.summaryTitle'
-              : 'transcript.title',
-          )
+          t(workspace.view === 'summary' ? 'workspace.summaryTitle' : 'transcript.title')
         }}</span>
         <button
           class="ml-auto p-1.5 rounded-lg text-fg/60 hover:text-fg"
@@ -91,28 +127,35 @@
           <X class="w-4 h-4" />
         </button>
       </header>
-      <div
-        v-if="
-          reading &&
-          (workspace.view !== 'summary' ||
-            !summaries.hasSummary ||
-            !hasSource)
-        "
-        class="workspace-heading shrink-0 px-6 sm:px-8 pt-6 pb-4 bg-surface"
-      >
-        <h1
-          class="text-[40px] leading-[48px] font-semibold tracking-tight text-fg/95 pb-4 border-b border-fg/10"
-        >
-          {{
-            t(
-              workspace.view === 'summary'
-                ? 'workspace.summaryTitle'
-                : 'transcript.title',
-            )
-          }}
-        </h1>
-      </div>
-      <TranscriptionDeviceStatus v-if="!store.isRunning && !summaries.chained" />
+      <MeetingHeading
+        v-if="reading && hasSource && !headingInArticle"
+        v-bind="heading"
+        :date="readerMode ? dateLabel : ''"
+      />
+      <TranscriptionDeviceStatus
+        v-if="!store.isRunning && !summaries.chained && (workspace.view === 'transcript' || (!readerMode && (summaries.hasSummary || !!store.captionSource)))"
+        :class="{ 'transcript-meta': reading && workspace.view === 'transcript' }"
+      />
+      <PlayerShelf
+        v-if="!store.captionSource"
+        :video-element="videoElement"
+        :meeting="readerMode"
+        :segments="segments"
+        :moments="moments"
+        :class="{ 'order-last': !readerMode }"
+        @ask="ask"
+        @close="readerMode ? playerToggle?.focus() : focusTool('player')"
+      />
+      <MeetingPdf
+        v-if="pdfOpen && readerMode && summaries.summary"
+        :title="currentTitle"
+        :date="dateLabel"
+        :duration="store.captionSource ? '' : formatTime(player.duration)"
+        :sections="article"
+        :moments="moments"
+        :warning="warning"
+        @close="pdfOpen = false"
+      />
       <!-- Visibility changes must not discard reader search, scroll or drafts. -->
       <div
         v-show="workspace.view === 'transcript'"
@@ -121,12 +164,13 @@
         @keydown.esc.stop="closeTool('transcript', $event)"
       >
         <TranscriptTab
+          ref="transcriptTab"
           :reading="reading"
           :visible="workspace.view === 'transcript' && store.isPanelOpen"
         />
       </div>
       <div
-        v-show="workspace.view === 'summary'"
+        v-show="workspace.view === 'summary' && !conversation"
         id="workspace-summary"
         class="workspace-reader flex-1 min-h-0 flex flex-col bg-surface"
       >
@@ -136,23 +180,57 @@
         </p>
         <div v-show="hasSource" class="flex-1 min-h-0 flex flex-col">
           <SummaryTab
+            ref="summaryTab"
+            :tools="tools"
+            :moments="readerMode ? moments : undefined"
+            :article="readerMode ? article : undefined"
             :expanded="reading"
             :reading="reading"
+            @close-tools="closeTools"
+            @seek="seek"
+            @ask="ask"
+            @follow="follow"
             @toggle-reading="reading ? store.showVideo() : store.showReading()"
             @goto-transcript="workspace.view = 'transcript'"
           >
+            <template #heading>
+              <MeetingHeading v-if="headingInArticle" v-bind="heading" />
+            </template>
             <template #default="{ scrollElement }">
-              <div v-if="workspace.chatVisible && historyContext" class="summary-history">
-                <button type="button" data-testid="summary-chat-toggle" :aria-expanded="!chatFolded" aria-controls="workspace-chat" @click="chatFolded = !chatFolded">
+              <div
+                v-if="!docked && workspace.chatVisible && historyContext"
+                class="summary-history"
+              >
+                <button
+                  type="button"
+                  data-testid="summary-chat-toggle"
+                  :aria-expanded="!chatFolded"
+                  aria-controls="workspace-chat"
+                  @click="chatFolded = !chatFolded"
+                >
                   <MessageCircle class="w-5 h-5 shrink-0 text-accent" aria-hidden="true" />
-                  <span class="history-copy"><strong>{{ t('summary.previousChat') }}</strong><span>{{ t('summary.previousChatNote') }}</span></span>
-                  <span class="history-action">{{ t(chatFolded ? 'summary.openChat' : 'summary.foldChat') }}</span>
-                  <ChevronDown class="w-4 h-4 shrink-0" :class="{ 'rotate-180': !chatFolded }" aria-hidden="true" />
+                  <span class="history-copy"
+                    ><strong>{{ t('summary.previousChat') }}</strong
+                    ><span>{{ t('summary.previousChatNote') }}</span></span
+                  >
+                  <span class="history-action">{{
+                    t(chatFolded ? 'summary.openChat' : 'summary.foldChat')
+                  }}</span>
+                  <ChevronDown
+                    class="w-4 h-4 shrink-0"
+                    :class="{ 'rotate-180': !chatFolded }"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
               <InlineChat
-                v-show="workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource"
-                :visible="workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource"
+                v-if="!docked"
+                v-show="
+                  workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource
+                "
+                :visible="
+                  workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource
+                "
                 :scroll-element="scrollElement"
                 :inline-only="workspace.chatInline"
                 @close="closeChat"
@@ -163,17 +241,48 @@
           </SummaryTab>
         </div>
       </div>
-      <PlayerShelf v-if="!store.captionSource" :video-element="videoElement" @close="focusTool('player')" />
+      <InlineChat
+        v-if="docked"
+        ref="chatPanel"
+        docked
+        :inline-only="!conversation"
+        :visible="conversation"
+        @close="selectView('summary')"
+        @transcript="selectView('transcript')"
+        @sent="selectView('chat')"
+        @moment="askCurrent"
+        @keydown.esc.stop="selectView('summary')"
+      />
     </div>
-    <WorkspaceRail ref="rail" @welcome-chat="focusWelcome" />
+    <WorkspaceRail v-if="!reading" ref="rail" @welcome-chat="focusWelcome" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { useLibraryStore } from '@/stores/libraryStore';
 const library = useLibraryStore();
-import { computed, nextTick, ref, watch } from 'vue';
-import { ChevronDown, MessageCircle, FileAudio, FileText, Maximize2, PanelLeft, Radio, X } from '@lucide/vue';
+import { computed, nextTick, ref, watch, onScopeDispose } from 'vue';
+import {
+  Headphones,
+  AudioLines,
+  Copy,
+  Check,
+  Download,
+  Ellipsis,
+  ChevronDown,
+  MessageCircle,
+  FileText,
+  Maximize2,
+  PanelLeft,
+  X,
+} from '@lucide/vue';
+import MeetingHeading from './MeetingHeading.vue';
+import MeetingPdf from './MeetingPdf.vue';
+import type { TranscriptSegment } from '@/types/transcript';
+import { groupSummarySections, summaryForCopy } from '@/utils/summaryMarkdown';
+import { articleSections, meetingMoments, meetingTitle } from '@/utils/meetingReader';
+import { useChatStore } from '@/stores/chatStore';
+import { useSettingsStore } from '@/stores/settingsStore';
 import TranscriptTab from './TranscriptTab.vue';
 import TranscriptionDeviceStatus from './TranscriptionDeviceStatus.vue';
 import SummaryTab from './SummaryTab.vue';
@@ -200,37 +309,210 @@ const workspace = useWorkspaceStore();
 const summaries = useSummaryStore();
 const chatFolded = ref(summaries.isRunning);
 const historyContext = ref(summaries.isRunning);
-watch(() => player.mediaInfo?.path, () => {
-  chatFolded.value = false;
-  historyContext.value = false;
-});
+watch(
+  () => player.mediaInfo?.path,
+  () => {
+    chatFolded.value = false;
+    historyContext.value = false;
+  },
+);
 // A fresh result (including a cached one) opens the conversation in place.
 // Ending a cancelled or failed job leaves the previous conversation alone.
-watch(() => summaries.summary, (result) => {
-  if (store.captionSource || !result?.markdown || result.path !== player.mediaInfo?.path || summaries.isRunning) return;
-  historyContext.value = false;
-  chatFolded.value = false;
-  workspace.showSummaryChat();
-}, { immediate: true });
-watch(() => workspace.chatVisible && !workspace.chatInline, (visible) => {
-  if (visible) chatFolded.value = false;
-});
+watch(
+  () => summaries.summary,
+  (result) => {
+    if (
+      store.captionSource ||
+      !result?.markdown ||
+      result.path !== player.mediaInfo?.path ||
+      summaries.isRunning
+    )
+      return;
+    historyContext.value = false;
+    chatFolded.value = false;
+    workspace.showSummaryChat();
+  },
+  { immediate: true },
+);
+watch(
+  () => workspace.chatVisible && !workspace.chatInline,
+  (visible) => {
+    if (visible) chatFolded.value = false;
+  },
+);
 // Keep the mounted chat and draft intact while a new summary takes focus.
-watch(() => summaries.isRunning, (running) => {
-  if (running) {
-    chatFolded.value = true;
-    historyContext.value = true;
-  }
-});
-const { t } = useI18n();
+watch(
+  () => summaries.isRunning,
+  (running) => {
+    if (running) {
+      chatFolded.value = true;
+      historyContext.value = true;
+    }
+  },
+);
+const { t, locale } = useI18n();
 const reading = computed(() => workspace.mode === 'reading');
 const hasSource = computed(() => !!store.captionSource || !!player.mediaInfo);
-const currentTitle = computed(() => store.captionSource?.title ??
-  (player.mediaInfo?.path ? library.displayName(player.mediaInfo.path) : t('workspace.noFile')),
+const currentTitle = computed(
+  () =>
+    store.captionSource?.title ??
+    (player.mediaInfo?.path ? library.displayName(player.mediaInfo.path) : t('workspace.noFile')),
 );
+const chat = useChatStore();
+const settings = useSettingsStore();
+const chatPanel = ref<InstanceType<typeof InlineChat>>();
+const summaryTab = ref<InstanceType<typeof SummaryTab>>();
+const transcriptTab = ref<InstanceType<typeof TranscriptTab>>();
+const playerToggle = ref<HTMLButtonElement>();
+const tools = ref(false);
+const moreToggle = ref<HTMLButtonElement>();
+function closeTools() {
+  tools.value = false;
+  moreToggle.value?.focus();
+}
+const pdfOpen = ref(false);
+const source = computed(() => store.captionSource?.path ?? player.mediaInfo?.path);
+const readerMode = computed(
+  () =>
+    reading.value &&
+    !!source.value &&
+    summaries.hasSummary &&
+    source.value === summaries.summary?.path &&
+    !summaries.isRunning &&
+    !summaryTab.value?.reselecting,
+);
+const docked = computed(() => readerMode.value && !store.captionSource);
+const conversation = computed(
+  () => docked.value && workspace.view === 'summary' && workspace.chatOpen && !workspace.chatInline,
+);
+const segments = computed(() =>
+  store.transcript?.path === source.value ? (store.transcript?.segments ?? []) : [],
+);
+const parsed = computed(() =>
+  groupSummarySections(summaries.summary?.markdown ?? '', segments.value),
+);
+const article = computed(() => {
+  const show = settings.settings.general.show_summary_timestamps;
+  const sections = show
+    ? parsed.value
+    : groupSummarySections(
+        summaryForCopy(summaries.summary?.markdown ?? '', false),
+        segments.value,
+      );
+  return summaries.summary?.format !== 'custom'
+    ? articleSections(sections, [t('reader.owner'), t('reader.task'), t('reader.due')]).map(
+        (section) => {
+          if (section.kind === 'decisions') return { ...section, title: t('reader.decision') };
+          if (
+            section.kind === 'actions' &&
+            ['งานที่ต้องทำ', 'action items'].includes(section.title?.toLowerCase() ?? '')
+          )
+            return { ...section, title: t('reader.actions') };
+          return section;
+        },
+      )
+    : sections;
+});
+const moments = computed(() =>
+  readerMode.value && !store.captionSource && !summaries.isStale
+    ? meetingMoments(parsed.value, segments.value)
+    : [],
+);
+const dateLabel = computed(() => {
+  const at = summaries.summary?.created_at;
+  return at
+    ? t('reader.date', {
+        date: new Date(at * 1000).toLocaleDateString(locale.value, { dateStyle: 'medium' }),
+      })
+    : '';
+});
+const headingInArticle = computed(() => readerMode.value && workspace.view === 'summary' &&
+  !conversation.value && (!workspace.playerOpen || workspace.playerBelow));
+const heading = computed(() => ({
+  title: store.captionSource ? currentTitle.value : meetingTitle(currentTitle.value),
+  filename: currentTitle.value,
+  date: dateLabel.value,
+  duration: !store.captionSource && player.duration ? formatTime(player.duration) : '',
+}));
+const warning = computed(() => {
+  const count = summaries.summary?.omitted_uncertain_claims ?? 0;
+  return [
+    summaries.isStale ? t('summary.stale') : '',
+    count ? t('summary.omission', { count }) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+});
+watch(
+  docked,
+  (active) => {
+    workspace.dockedChat = active;
+  },
+  { immediate: true },
+);
+onScopeDispose(() => {
+  workspace.dockedChat = false;
+});
+watch([source, readerMode], () => {
+  tools.value = false;
+  pdfOpen.value = false;
+});
+watch(
+  () => summaries.summary,
+  (result) => {
+    if (result && result.path === source.value && !store.captionSource && reading.value) {
+      if (typeof window !== 'undefined' && window.innerHeight < 520) workspace.miniPlayer = true;
+    }
+  },
+  { immediate: true },
+);
+function selectView(view: 'summary' | 'transcript' | 'chat') {
+  workspace.view = view === 'transcript' ? 'transcript' : 'summary';
+  workspace.chatInline = view !== 'chat';
+  workspace.chatOpen = !store.captionSource;
+  if (view !== 'summary') tools.value = false;
+}
+function seek(seconds: number) {
+  if (store.captionSource || summaries.isStale) return;
+  workspace.playerOpen = true;
+  player.seekAbsolute(seconds);
+  if (player.state !== 'playing') player.play();
+}
+function follow(seconds: number) {
+  selectView('transcript');
+  player.seekAbsolute(seconds);
+  void transcriptTab.value?.revealSource(seconds);
+}
+function ask(segment: Pick<TranscriptSegment, 'start' | 'text'>) {
+  if (!docked.value || !segment.text.trim()) return;
+  if (player.state === 'playing') player.pause();
+  chat.attachExcerpt(
+    t('reader.ref', { time: formatTime(segment.start) }) + ' “' + segment.text + '”',
+  );
+  void nextTick(() => chatPanel.value?.focusComposer());
+}
+function askCurrent() {
+  const list = segments.value;
+  const row =
+    list[store.activeIndex] ??
+    list.find((s) => s.start >= player.currentTime) ??
+    list[list.length - 1];
+  if (row) ask(row);
+  else selectView('transcript');
+}
 const sidebarOpen = ref(false);
+const libraryCollapsed = ref(false);
+function collapseLibrary() {
+  libraryCollapsed.value = true;
+  void nextTick(() => sidebarToggle.value?.focus());
+}
+watch(() => workspace.narrow, () => { sidebarOpen.value = false; });
 const sidebarToggle = ref<HTMLButtonElement>();
 function toggleSidebar() {
+  if (!workspace.narrow) {
+    libraryCollapsed.value = false;
+    return;
+  }
   // Safari does not focus buttons on pointer clicks; preserve a return target.
   sidebarToggle.value?.focus();
   sidebarOpen.value = !sidebarOpen.value;
@@ -241,6 +523,20 @@ useVideoMask(() => sidebarOpen.value && workspace.narrow);
 const rail = ref<InstanceType<typeof WorkspaceRail> | null>(null);
 const welcome = ref<InstanceType<typeof WorkspaceWelcome> | null>(null);
 const welcomeAnnouncement = ref('');
+function goHome() {
+  sidebarOpen.value = false;
+  welcomeAnnouncement.value = '';
+  workspace.resetForMedia();
+  store.captionSource = null;
+  if (player.mediaInfo) {
+    player.closeIfCurrent(player.mediaInfo.path);
+  } else {
+    // Captions can be open without a player path change for App.vue to observe.
+    void store.loadForCurrentMedia();
+    void summaries.loadForCurrentMedia();
+  }
+  void nextTick(() => welcome.value?.focusOpen());
+}
 function closeChat() {
   workspace.closeTool('chat');
   focusTool('chat');
@@ -261,47 +557,215 @@ function focusTool(tool: WorkspaceTool) {
 }
 function closeTool(tool: WorkspaceTool, event: KeyboardEvent) {
   if (!toolMayClose(event)) return;
-  workspace.closeTool(tool);
+  if (readerMode.value && tool === 'transcript') selectView('summary');
+  else workspace.closeTool(tool);
   focusTool(tool);
 }
 defineProps<{ videoElement?: HTMLElement | null }>();
 </script>
 
 <style scoped>
-.summary-history { width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 28px; }
-.summary-history button { display: flex; width: 100%; align-items: center; gap: 14px; padding: 18px 20px; text-align: left; border: 1px solid rgb(var(--velo-fg) / .10); border-radius: 16px; background: rgb(var(--velo-fg) / .025); color: rgb(var(--velo-fg) / .65); }
-.summary-history button:hover { background: rgb(var(--velo-accent) / .05); }
-.summary-history button:focus-visible { outline: 2px solid rgb(var(--velo-accent)); outline-offset: 3px; }
-.history-copy { display: flex; flex: 1; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.7; }
-.history-copy strong { font-size: 14px; font-weight: 600; color: rgb(var(--velo-fg) / .9); }
-.history-action { font-size: 12px; white-space: nowrap; color: rgb(var(--velo-accent)); }
-@media (max-width: 700px) { .summary-history { padding: 12px 16px 20px; } .history-action { display: none; } }
+.summary-history {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px 28px 28px;
+}
+.summary-history button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  text-align: left;
+  border: 1px solid rgb(var(--velo-fg) / 0.1);
+  border-radius: 16px;
+  background: rgb(var(--velo-fg) / 0.025);
+  color: rgb(var(--velo-fg) / 0.65);
+}
+.summary-history button:hover {
+  background: rgb(var(--velo-accent) / 0.05);
+}
+.summary-history button:focus-visible {
+  outline: 2px solid rgb(var(--velo-accent));
+  outline-offset: 3px;
+}
+.history-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.history-copy strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(var(--velo-fg) / 0.9);
+}
+.history-action {
+  font-size: 12px;
+  white-space: nowrap;
+  color: rgb(var(--velo-accent));
+}
+@media (max-width: 700px) {
+  .summary-history {
+    padding: 12px 16px 20px;
+  }
+  .history-action {
+    display: none;
+  }
+}
 .sidebar-toggle,
 .sidebar-backdrop {
   display: none;
 }
-.compact-view-title {
+@media (max-width: 899px) {
+  .sidebar-backdrop { display: block; }
+}
+.meeting-reader {
+  --reader-bar: 60px;
+  --reader-gutter: clamp(20px, 5.4vw, 72px);
+  --reader-pad: max(var(--reader-gutter), calc((100% - 750px) / 2));
+  font-family: var(--reader-font);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.meeting-reader .transcript-meta {
+  padding: 0 var(--reader-pad) 14px;
+  border: none;
+  column-gap: 14px;
+  font-size: 12.5px;
+}
+.library-collapsed .meeting-bar .sidebar-toggle {
+  display: inline-flex;
+}
+.library-collapsed .meeting-bar {
+  padding-left: 84px;
+}
+@media (max-width: 920px) {
+  .meeting-reader { --reader-gutter: 3.2vw; }
+}
+@media (max-width: 699px) {
+  .meeting-reader { --reader-gutter: 5vw; }
+}
+.meeting-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: var(--reader-bar);
+  gap: 7px;
+  padding-inline: 19px;
+  background: rgb(var(--velo-surface));
+  border-bottom: 1px solid rgb(var(--velo-fg) / 0.07);
+}
+.meeting-bar button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  gap: 7px;
+  border-radius: 9px;
+  color: rgb(var(--velo-fg) / 0.87);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: nowrap;
+  transition: background-color 150ms, color 150ms;
+}
+.meeting-bar button:focus-visible {
+  outline: 2px solid rgb(var(--velo-accent));
+  outline-offset: 1px;
+}
+.meeting-bar svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+.meeting-bar .views {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.views button {
+  padding: 6px 11px;
+  min-height: 34px;
+  font-size: 13.5px;
+  color: rgb(var(--velo-fg) / 0.61);
+}
+.meeting-bar button:hover,
+.meeting-bar [aria-pressed='true'] {
+  background: rgb(var(--velo-fg) / 0.06);
+  color: rgb(var(--velo-fg));
+}
+.meeting-bar [aria-pressed='true'] {
+  font-weight: 550;
+}
+.meeting-bar .icon {
+  width: 32px;
+}
+.meeting-bar .sidebar-toggle {
   display: none;
 }
-@media (max-width: 899px) {
-  .sidebar-toggle,
-  .sidebar-backdrop {
-    display: block;
-  }
-  .workspace-header {
-    padding-left: 84px;
-  }
+.meeting-bar .listen {
+  border: 1px solid rgb(var(--velo-fg) / 0.16);
+  border-radius: 19px;
+  padding-inline: 13px;
 }
-@media (max-height: 550px) {
-  .workspace-header {
-    height: 48px;
-  }
-  .workspace-heading,
-  .workspace-file-title {
+.meeting-bar .listen svg {
+  color: rgb(var(--velo-accent));
+}
+.meeting-bar .pdf {
+  background: rgb(var(--velo-fg));
+  color: rgb(var(--velo-surface));
+  border-radius: 18px;
+  padding-inline: 12px;
+  gap: 6px;
+  font-weight: 520;
+}
+.meeting-bar .pdf:hover {
+  opacity: 0.86;
+}
+@media (max-width: 950px) {
+  .meeting-bar .copy {
     display: none;
   }
-  .compact-view-title {
-    display: block;
+}
+@media (max-width: 830px), (min-width: 900px) and (max-width: 980px) {
+  .meeting-bar .listen span {
+    display: none;
+  }
+  .meeting-bar .listen {
+    padding-inline: 7px;
+    border: 0;
+  }
+}
+@media (max-width: 920px) {
+  .meeting-bar {
+    gap: 3px;
+    padding-inline: 12px;
+  }
+  .views button {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 899px) {
+  .meeting-bar {
+    padding-left: 84px;
+  }
+  .meeting-bar .sidebar-toggle {
+    display: inline-flex;
+  }
+}
+@media (max-width: 759px) {
+  .views svg {
+    display: none;
+  }
+}
+@media (max-height: 650px) {
+  .meeting-reader {
+    --reader-bar: 48px;
   }
 }
 </style>

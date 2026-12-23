@@ -18,7 +18,7 @@
       />
       <!-- Played -->
       <div
-        class="absolute inset-y-0 left-0 bg-blue-500 rounded-full"
+        class="absolute inset-y-0 left-0 bg-fg rounded-full"
         :style="{ width: `${displayPercent}%` }"
       />
     </div>

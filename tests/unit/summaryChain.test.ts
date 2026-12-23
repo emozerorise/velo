@@ -190,6 +190,19 @@ describe('the transcribe-and-summarise chain', () => {
     invoke.mockClear();
   });
 
+  it('ignores a cancelled probe even when a second run is already checking', async () => {
+    let finish!: (value: string[]) => void;
+    const store = useSummaryStore();
+    invoke.mockImplementationOnce(() => new Promise<string[]>(resolve => { finish = resolve; }));
+    const pending = store.transcribeAndSummarise();
+    await store.cancel();
+    const retry = store.transcribeAndSummarise();
+    finish(['old-model']);
+    await Promise.all([pending, retry]);
+    expect(store.models).toEqual(['qwen3:8b']);
+    expect(invoke.mock.calls.filter(([name]) => name === 'transcript_generate')).toHaveLength(1);
+  });
+
   it('stops before transcribing when the model server is unreachable', async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === 'summary_probe') throw 'Could not reach the model server';
@@ -251,6 +264,25 @@ describe('the transcribe-and-summarise chain', () => {
 
     expect(called('summary_generate')).toBe(false);
     expect(store.isRunning).toBe(false);
+  });
+
+  it.each(['whisper', 'typhoon'] as const)('retranscribes with %s only for this run', async (model) => {
+    const store = useSummaryStore();
+    const speech = useTranscriptStore();
+    speech.transcript = transcript();
+    const previous = JSON.stringify(useSettingsStore().settings.transcript);
+    await store.transcribeAndSummarise(model);
+    expect(invoke).toHaveBeenCalledWith('transcript_generate', expect.objectContaining({
+      path: PATH,
+      options: expect.objectContaining({ mode: 'manual', model }),
+      ...(model === 'typhoon' ? { device: 'cpu', language: 'th' } : {}),
+    }));
+    expect(speech.typhoon).toBe(model === 'typhoon');
+    expect(called('summary_generate')).toBe(false);
+    emit('velo://transcript-ready', transcript(5));
+    await settle();
+    expect(called('summary_generate')).toBe(true);
+    expect(JSON.stringify(useSettingsStore().settings.transcript)).toBe(previous);
   });
 
   it('retries the summary alone, never the transcription', async () => {

@@ -1,3 +1,4 @@
+import { summaryService } from '@/services/summaryService';
 import { describe, it, expect, vi } from 'vitest';
 import { createPinia, getActivePinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
@@ -10,6 +11,45 @@ import { setLocale } from '@/composables/useI18n';
 import { mountView } from './helpers/mountView';
 
 describe('source-aware summary navigation', () => {
+  it('keeps the transcript and shows the saved summary until deletion succeeds', async () => {
+    setActivePinia(createPinia());
+    setLocale('en');
+    const player = usePlayerStore();
+    player.mediaInfo = { path: '/sample.mp3' } as NonNullable<typeof player.mediaInfo>;
+    const store = useSummaryStore();
+    const transcripts = useTranscriptStore();
+    transcripts.transcript = {
+      path: '/sample.mp3', language: 'en', model: 'local', prompt: '', created_at: 0,
+      segments: [{ start: 0, end: 1, text: 'Sample' }],
+    };
+    const original = transcripts.transcript;
+    store.summary = {
+      path: '/sample.mp3', model: 'old', language: 'en', created_at: 0,
+      source_segments: 1, markdown: 'Previous summary',
+    };
+    store.error = 'previous error';
+    const remove = vi.spyOn(summaryService, 'remove').mockRejectedValueOnce(new Error('disk')).mockResolvedValue();
+    const view = mountView(SummaryTab, {}, getActivePinia()!);
+    view.find('clear-summary').trigger('click');
+    await nextTick();
+    view.find('cancel-clear').trigger('click');
+    await nextTick();
+    expect(remove).not.toHaveBeenCalled();
+    view.find('clear-summary').trigger('click');
+    await nextTick();
+    view.find('confirm-clear').trigger('click');
+    await vi.waitFor(() => expect(view.find('clear-failed')).toBeTruthy());
+    expect(store.summary?.markdown).toBe('Previous summary');
+    view.find('confirm-clear').trigger('click');
+    await vi.waitFor(() => expect(store.summary).toBeNull());
+    expect(remove).toHaveBeenCalledWith('/sample.mp3');
+    expect(store.error).toBeNull();
+    expect(transcripts.transcript).toBe(original);
+    expect(view.find('start-summary')).toBeTruthy();
+    view.unmount();
+    vi.restoreAllMocks();
+  });
+
   it('regenerates without deleting the previous cache or changing its visible result', async () => {
     setActivePinia(createPinia());
     setLocale('en');
@@ -25,6 +65,13 @@ describe('source-aware summary navigation', () => {
       source_segments: 1,
       markdown: 'Previous summary',
     };
+    const settings = useSettingsStore();
+    const probe = vi.spyOn(summaryService, 'probe').mockResolvedValue(['first', 'second']);
+    const save = vi.spyOn(settings, 'saveSummaryOptions').mockImplementation(async ({ model }) => {
+      if (model) settings.settings.summary.model = model;
+      return true;
+    });
+    vi.spyOn(store,'refreshStatus').mockResolvedValue();
     const discard = vi.spyOn(store, 'discard').mockResolvedValue();
     const summarise = vi.spyOn(store, 'summarise').mockResolvedValue();
     const view = mountView(SummaryTab, {}, getActivePinia()!);
@@ -37,7 +84,22 @@ describe('source-aware summary navigation', () => {
       )!
       .trigger('click');
     await nextTick();
-    expect(summarise).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(view.find('model-first')).toBeTruthy());
+    expect(probe).toHaveBeenCalledOnce();
+    expect(summarise).not.toHaveBeenCalled();
+    view.find('model-first').trigger('click');
+    await nextTick();
+    view.find('back-to-summary').trigger('click');
+    await nextTick();
+    expect(save).not.toHaveBeenCalled();
+    expect(summarise).not.toHaveBeenCalled();
+    view.find('regenerate').trigger('click');
+    await vi.waitFor(() => expect(view.find('model-second')).toBeTruthy());
+    view.find('model-second').trigger('click');
+    await nextTick();
+    view.find('start-summary').trigger('click');
+    await vi.waitFor(() => expect(summarise).toHaveBeenCalledOnce());
+    expect(save).toHaveBeenCalledWith({model: 'second'});
     expect(discard).not.toHaveBeenCalled();
     expect(store.summary.markdown).toBe('Previous summary');
     view.unmount();

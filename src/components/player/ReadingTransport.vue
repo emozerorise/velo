@@ -17,7 +17,7 @@
         <RotateCcw class="w-5 h-5" />
       </button>
       <button
-        class="w-14 h-14 shrink-0 rounded-full bg-blue-500 hover:bg-blue-400 text-white flex items-center justify-center"
+        class="w-14 h-14 shrink-0 rounded-full bg-fg hover:opacity-90 text-surface flex items-center justify-center"
         :aria-label="
           player.state === 'playing' ? t('controls.pause') : t('controls.play')
         "
