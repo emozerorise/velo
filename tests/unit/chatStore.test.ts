@@ -77,6 +77,22 @@ describe('session-only file chat', () => {
     await useChatStore().prepare('/a.wav');
   });
   afterEach(() => useChatStore().cleanupListeners());
+  it('isolates quoted segments by media and includes them in the send budget', async () => {
+    const chat = useChatStore();
+    chat.setDraft('Follow up');
+    chat.attachExcerpt('x'.repeat(8192));
+    expect(chat.canSend).toBe(false);
+    chat.attachExcerpt('[01:02] First file');
+    await chat.prepare('/b.wav');
+    expect(chat.excerpt).toBeUndefined();
+    await chat.prepare('/a.wav');
+    expect(chat.excerpt).toBe('[01:02] First file');
+    await chat.send();
+    expect(chatService.send).toHaveBeenCalledWith('/a.wav', expect.any(String), '[01:02] First file\n\nFollow up', []);
+    expect(chat.draft).toBe('');
+    expect(chat.excerpt).toBeUndefined();
+  });
+
   async function send() {
     const chat = useChatStore();
     chat.setDraft('Next?');

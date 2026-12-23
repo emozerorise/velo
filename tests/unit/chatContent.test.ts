@@ -182,3 +182,75 @@ describe("safe generated conversation text", () => {
     ).toBe("Keep only agreed actions");
   });
 });
+
+describe("meeting chat layout", () => {
+  it("separates rules, numbered headings and mixed lists without renumbering", () => {
+    const blocks = parseChatText(
+      "**1. มติ**\n---\n**1.1 งาน**\n- รายละเอียด\n3. ตรวจ\n4. ส่ง\n- หมายเหตุ",
+      [],
+      true,
+    );
+    expect(blocks).toMatchObject([
+      { type: "heading", level: 2 },
+      { type: "divider" },
+      { type: "heading", level: 3 },
+      { type: "list", items: [expect.any(Array)] },
+      { type: "list", start: 3, items: [expect.any(Array), expect.any(Array)] },
+      { type: "list", items: [expect.any(Array)] },
+    ]);
+  });
+
+  it("seeks supported ranges, respects hidden timestamps and leaves invalid ones literal", () => {
+    const sources = [{ start: 21.42, end: 32.5 }];
+    for (const label of ["00:21–00:32", "00:21 - 00:32", "00:00:21—00:00:32"]) {
+      expect(parseChatText("[" + label + "]", sources, true)).toEqual([
+        {
+          type: "paragraph",
+          parts: [{ type: "citation", seconds: 21.42, label }],
+        },
+      ]);
+      expect(
+        JSON.stringify(parseChatText("งาน [" + label + "]", sources, false)),
+      ).not.toContain(label);
+    }
+    const text = "[00:21–00:59] [00:30–00:21] [00:21–00:65]";
+    expect(parseChatText(text, sources, true)).toEqual([
+      { type: "paragraph", parts: [{ type: "text", text }] },
+    ]);
+  });
+});
+
+it("formats the follow-up table and removes only empty source columns", () => {
+  const text =
+    "| งาน | หลักฐานอ้างอิง |\n|---|---|\n| ตรวจ\\|แก้ | [00:21–00:32] |";
+  const sources = [{ start: 21, end: 32 }];
+  expect(parseChatText(text, sources, false)).toEqual([
+    {
+      type: "table",
+      headers: ["งาน"],
+      rows: [[[{ type: "text", text: "ตรวจ|แก้" }]]],
+    },
+  ]);
+  expect(parseChatText(text, sources, true)).toMatchObject([
+    {
+      type: "table",
+      headers: ["งาน", "หลักฐานอ้างอิง"],
+      rows: [[expect.any(Array), [{ type: "citation", seconds: 21 }]]],
+    },
+  ]);
+});
+
+it("reserves space for owner and deadline by header even when reordered", async () => {
+  const html = await renderToString(
+    createSSRApp(ChatMessage, {
+      message: {
+        id: "assignments",
+        role: "assistant",
+        status: "complete",
+        text: "| # | **กำหนดส่ง / ระยะเวลา** | รายการ | ผู้รับผิดชอบ |\n|---|---|---|---|\n| 1 | คืนนี้ | ทดสอบ | ทีมพัฒนา |",
+      },
+    }).use(createPinia()),
+  );
+  expect(html).toMatch(/class="due-column"[^>]*>กำหนดส่ง \/ ระยะเวลา/);
+  expect(html).toMatch(/class="owner-column"[^>]*>ผู้รับผิดชอบ/);
+});

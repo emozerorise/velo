@@ -179,7 +179,7 @@ export function parseInline(
   return parts;
 }
 
-function tableCells(line: string): string[] {
+export function tableCells(line: string): string[] {
   return line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((cell) =>
     cell.trim().replace(/\\\|/g, '|'),
   );

@@ -2,6 +2,15 @@
 /// object, so a missing or misspelled key is a compile error rather than a
 /// blank label at runtime.
 export const en = {
+  'reader.question': 'Ask about this meeting…',
+  'reader.ask': 'Ask about this',
+  'reader.tasks': 'Who does what?',
+  'reader.unclear': 'Open questions',
+  'reader.local': 'Processed locally',
+  'reader.remove': 'Remove excerpt',
+  'reader.add': 'Add context',
+  'reader.email': 'Draft email',
+  'reader.askEmail': 'Draft a follow-up email with the decisions, assigned work and deadlines confirmed in this meeting.',
   'meeting.bot.mode': 'Source',
   'meeting.bot.modeAudio': 'Live audio · Thai',
   'meeting.bot.modeCaptions': 'Live captions',

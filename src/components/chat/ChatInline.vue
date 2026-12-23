@@ -25,16 +25,16 @@ const { t } = useI18n();
 <style scoped>
 .chat-citation {
   display: inline-block;
+  white-space: nowrap;
   margin: 0 3px;
   padding: 2px 7px;
-  border: 1px solid rgb(var(--velo-accent) / 0.16);
-  border-radius: 7px;
+  border-radius: 999px;
   color: rgb(var(--velo-accent));
   background: rgb(var(--velo-accent) / 0.08);
-  font:
-    12px/1.5 ui-monospace,
-    monospace;
-  vertical-align: baseline;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  vertical-align: .08em;
 }
 .chat-citation:hover {
   background: rgb(var(--velo-accent) / 0.14);

@@ -592,7 +592,8 @@ describe("inline chat handlers", () => {
     expect(view.find("chat-draft").parent?.props.class).toContain(
       "focus-within:ring-2",
     );
-    expect(view.find("chat-send").props.class).toContain("bg-blue-600");
+    expect(view.find("chat-send").props.class).toContain("bg-fg");
+    expect(view.find("chat-send").props.class).toContain("text-surface");
     view.unmount();
   });
   it("prompt dialog is named and owns header-button Space and Tab focus", async () => {

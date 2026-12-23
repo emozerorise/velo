@@ -1,6 +1,15 @@
 import type { Messages } from './en';
 
 export const th: Messages = {
+  'reader.question': 'ถามเกี่ยวกับการประชุมนี้…',
+  'reader.ask': 'ถามช่วงนี้',
+  'reader.tasks': 'ใครทำอะไรบ้าง',
+  'reader.unclear': 'เรื่องที่ยังไม่ชัด',
+  'reader.local': 'ประมวลผลในเครื่อง',
+  'reader.remove': 'เอาข้อความอ้างอิงออก',
+  'reader.add': 'เพิ่มบริบท',
+  'reader.email': 'ร่างอีเมล',
+  'reader.askEmail': 'ร่างอีเมลติดตามการประชุม ระบุมติ งาน ผู้รับผิดชอบ และกำหนดส่งเท่าที่มีการยืนยันไว้',
   'meeting.bot.mode': 'แหล่งข้อความ',
   'meeting.bot.modeAudio': 'เสียงสด · ภาษาไทย',
   'meeting.bot.modeCaptions': 'คำบรรยายสด',

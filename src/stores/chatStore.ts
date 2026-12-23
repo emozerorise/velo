@@ -21,12 +21,15 @@ import type {
 type Thread = {
   messages: ChatMessage[];
   draft: string;
+  excerpt?: string;
   error: ChatErrorCode | null;
   lastAttempt: Attempt | null;
 };
 type Attempt = {
   userId: string;
   text: string;
+  draft: string;
+  excerpt?: string;
   history: ChatHistoryMessage[];
   omitted: number;
 };
@@ -103,7 +106,12 @@ export const useChatStore = defineStore('chat', () => {
   const draft = computed(() => thread.value?.draft ?? '');
   const isRunning = computed(() => active.value !== null);
   const error = computed(() => thread.value?.error ?? null);
-  const draftTooLong = computed(() => utf8Length(draft.value) > 8192);
+  const excerpt = computed(() => thread.value?.excerpt);
+  function attachExcerpt(text?: string) {
+    if (thread.value) thread.value.excerpt = text;
+  }
+  const question = computed(() => [excerpt.value, draft.value].filter(Boolean).join('\n\n'));
+  const draftTooLong = computed(() => utf8Length(question.value) > 8192);
   const latestAnswer = computed(() =>
     lastMatch(messages.value, (m) => m.role === 'assistant'),
   );
@@ -137,7 +145,7 @@ export const useChatStore = defineStore('chat', () => {
   function appendDraft(text: string): boolean {
     if (!thread.value) return false;
     const combined = [draft.value, text].filter(Boolean).join('\n');
-    if (utf8Length(combined) > 8192) return false;
+    if (utf8Length([excerpt.value,combined].filter(Boolean).join('\n\n')) > 8192) return false;
     thread.value.draft = combined;
     return true;
   }
@@ -148,13 +156,17 @@ export const useChatStore = defineStore('chat', () => {
   }
   function clearSentDraft(turn: Active) {
     const t = getThread(turn.path);
-    if (t.draft === turn.attempt.text) t.draft = '';
+    if (t.draft === turn.attempt.draft) t.draft = '';
+    if (t.excerpt === turn.attempt.excerpt) t.excerpt = undefined;
   }
   function fail(turn: Active, code: ChatErrorCode) {
     const t = getThread(turn.path);
     assistant(turn).status = code === 'cancelled' ? 'cancelled' : 'failed';
     t.error = code;
-    if (!t.draft) t.draft = turn.attempt.text;
+    if (!t.draft && !t.excerpt) {
+      t.draft = turn.attempt.draft;
+      t.excerpt = turn.attempt.excerpt;
+    }
     if (active.value?.id === turn.id) active.value = null;
   }
   async function cancel() {
@@ -194,6 +206,7 @@ export const useChatStore = defineStore('chat', () => {
           canonical.draft = [canonical.draft, provisional.draft]
             .filter(Boolean)
             .join('\n');
+        if (provisional.excerpt) canonical.excerpt = provisional.excerpt;
         threads.delete(mediaPath);
       }
       path.value = next.path;
@@ -274,12 +287,14 @@ export const useChatStore = defineStore('chat', () => {
     if (!canSend.value || !thread.value) return;
     const t = thread.value;
     const pairs = completedPairs(t);
-    const text = draft.value;
+    const text = question.value;
     const userId = `user-${newRequestId()}`;
     t.messages.push({ id: userId, role: 'user', text, status: 'complete' });
     await start({
       userId,
       text,
+      draft: draft.value,
+      excerpt: excerpt.value,
       history: pairs.slice(-6).flat(),
       omitted: Math.max(0, pairs.length - 6),
     });
@@ -410,6 +425,8 @@ export const useChatStore = defineStore('chat', () => {
     isRunning,
     errorCode: error,
     draftTooLong,
+    excerpt,
+    attachExcerpt,
     canSend,
     dictationBusy,
     coverage,
