@@ -30,13 +30,42 @@ pub async fn summary_probe(
     summary.probe(&settings).await
 }
 
+// Only the official endpoint may verify a replacement before it reaches Keychain.
+fn deepseek_key<'a>(base: &str, key: &'a str) -> Result<&'a str> {
+    let key = key.trim();
+    let key = key.strip_prefix("Bearer ").unwrap_or(key).trim();
+    if key.is_empty()
+        || !key.bytes().all(|b| b.is_ascii_graphic())
+        || !matches!(
+            base.trim_end_matches('/'),
+            "https://api.deepseek.com" | "https://api.deepseek.com/v1"
+        )
+    {
+        return Err(VeloError::InvalidParameter(
+            "Check the DeepSeek endpoint and API key".into(),
+        ));
+    }
+    Ok(key)
+}
+
 #[tauri::command]
 pub async fn summary_set_api_key(
     summary: State<'_, SummaryState>,
     storage: State<'_, StorageState>,
     key: String,
 ) -> Result<()> {
-    summary.set_api_key(&storage.settings.load().summary, &key)
+    let settings = storage.settings.load().summary;
+    if settings.provider == "deepseek" {
+        let key = deepseek_key(&settings.base_url, &key)?;
+        crate::summary::transport::list_models(
+            &crate::summary::transport::DeepSeek,
+            &settings.base_url,
+            Some(key),
+        )
+        .await?;
+        return summary.set_api_key(&settings, key);
+    }
+    summary.set_api_key(&settings, &key)
 }
 
 #[tauri::command]
@@ -71,6 +100,17 @@ pub async fn summary_generate(
         VeloError::InvalidParameter("There is no transcript for this file yet".into())
     })?;
 
+    if transcript.model == crate::meeting::bot::AUDIO_MODEL
+        && !local_ollama(
+            &settings.summary.provider,
+            &settings.summary.base_url,
+            &settings.summary.model,
+        )
+    {
+        return Err(VeloError::InvalidParameter(
+            "Live audio requires local Ollama".into(),
+        ));
+    }
     let live_meeting = crate::meeting::is_recording(&transcripts, &path)
         || crate::meeting::bot::is_caption_source(&path, &transcript);
     summary.start(
@@ -85,6 +125,7 @@ pub async fn summary_generate(
         },
         jobs.try_acquire(JobResource::ChatModel, "summary")?,
         live_meeting,
+        transcript.created_at,
     )
 }
 
@@ -97,4 +138,42 @@ pub async fn summary_cancel(summary: State<'_, SummaryState>) -> Result<()> {
 #[tauri::command]
 pub async fn summary_delete(summary: State<'_, SummaryState>, path: String) -> Result<()> {
     summary.store.delete(&path)
+}
+
+fn local_ollama(provider: &str, base: &str, model: &str) -> bool {
+    let name = model.trim().to_ascii_lowercase();
+    provider == "ollama"
+        && !name.ends_with(":cloud")
+        && !name.ends_with("-cloud")
+        && reqwest::Url::parse(base).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_ollama;
+    #[test]
+    fn deepseek_replacement_is_bound_to_the_official_host() {
+        let host = "https://api.deepseek.com/";
+        assert_eq!(super::deepseek_key(host, " Bearer test ").unwrap(), "test");
+        assert!(super::deepseek_key(host, " ").is_err());
+        assert!(super::deepseek_key(host, "a\nb").is_err());
+        assert!(super::deepseek_key("https://api.deepseek.com.example.org", "test").is_err());
+    }
+    #[test]
+    fn live_audio_stays_local() {
+        let local = "http://127.0.0.1:11434";
+        assert!(local_ollama("ollama", local, "qwen3"));
+        assert!(!local_ollama("ollama", local, "model:cloud"));
+        assert!(!local_ollama(
+            "ollama",
+            "http://localhost.example.com",
+            "qwen3"
+        ));
+        assert!(!local_ollama("custom", local, "qwen3"));
+    }
 }

@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::State;
 
 const CAPTION_MODEL: &str = "google-meet-captions";
-const AUDIO_MODEL: &str = "google-meet-live-thai";
+pub(crate) const AUDIO_MODEL: &str = "google-meet-live-thai";
 const CAPTION_PREFIX: &str = "meet-captions/";
 
 #[derive(Deserialize, Serialize)]

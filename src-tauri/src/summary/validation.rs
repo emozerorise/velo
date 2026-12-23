@@ -167,8 +167,17 @@ pub fn validate(markdown: &str, labels: &BTreeSet<&str>) -> std::result::Result<
 
 /// Numeric identity and complete supplied ranges are exact, not guessed sources.
 pub fn canonical_references(markdown: &str, labels: &BTreeSet<&str>) -> String {
+    // Normalise explicit lists only. A neighbouring claim never supplies a
+    // missing citation, and unknown IDs remain visible to validation.
     let mut result = markdown.to_owned();
     for label in note_labels(markdown) {
+        if label.contains([',', '，']) {
+            let ids: Vec<_> = label.split([',', '，']).map(str::trim).collect();
+            if ids.iter().all(|id| labels.contains(*id)) {
+                result = result.replace(&format!("[{label}]"), &format!("[{}]", ids.join("] [")));
+            }
+            continue;
+        }
         let number = |part: &str| -> Option<usize> {
             let digits = part.trim().strip_prefix('S')?;
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -371,6 +380,18 @@ mod tests {
             let result = canonical_references(text, &gaps);
             assert!(validate(&result, &gaps).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn explicit_source_lists_do_not_cover_an_uncited_overview() {
+        let labels = BTreeSet::from(["S000001", "S000003"]);
+        let cited = canonical_references("ภาพรวมของระบบ [S000001, S000003]", &labels);
+        assert_eq!(cited, "ภาพรวมของระบบ [S000001] [S000003]");
+        assert!(validate(&cited, &labels).is_ok());
+        let missing = format!("## ภาพรวม\nประชุมสรุปงานหน้า Hazard Mapping\n\n- {cited}");
+        assert!(validate(&missing, &labels).is_err());
+        let invented = canonical_references("งาน [S000001, S000002]", &labels);
+        assert!(validate(&invented, &labels).is_err());
     }
 
     #[test]
