@@ -2,7 +2,7 @@
   <aside
     ref="panel"
     class="reading-sidebar bg-[#f3f5fa] dark:bg-chrome border-r border-fg/10 flex flex-col shrink-0"
-    :class="{ 'is-open': open }"
+    :class="{ 'is-open': open, 'reader-sidebar': reader, 'mac': mac }"
     :aria-label="t('library.title')"
     :role="modal ? 'dialog' : undefined"
     :aria-modal="modal ? true : undefined"
@@ -10,38 +10,59 @@
   >
     <div
       data-tauri-drag-region
-      class="h-[88px] shrink-0 flex items-center gap-3 px-5 pt-5"
+      class="brand h-[88px] shrink-0 flex items-center gap-3 px-5 pt-5"
     >
-      <span class="sidebar-brand" role="img" aria-label="Velo">
-        <span class="sidebar-brand-mark">
-          <svg viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round">
-            <path d="M9.6 15v5.2 M14.8 10.8v14.5 M20 16.2v14 M25.2 12.7v12.6 M30.4 15v5.2" />
-          </svg>
-        </span>
-        <svg
-          class="sidebar-wordmark"
-          viewBox="0 0 86 35"
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="3.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M3 9C6 5 8 5 8.6 10L10.5 28Q10.9 32 13 28C19 16 25 7 32 3.5" />
-          <path d="M25 23C32 23 41 18.5 38 14.8C35 11.1 26 17.5 26.5 24.6C27 32 36 32 44 23C53 13 61 4 55 3.5C49 3 43 20 45 26.5C47 33 54 29 60 21" />
-          <path d="M71 14.8C66 12.6 59 18.5 59 25C59 32 67 32 72 25C75.5 20 74 14 70.5 14.5C68 15 72 23 83 16.5" />
-        </svg>
-      </span>
       <button
+        v-if="reader && !workspace.narrow"
+        class="ml-auto p-2 rounded-lg text-fg/65 hover:bg-fg/5"
+        :aria-label="t('reader.collapse')"
+        :title="t('reader.collapse')"
+        @click="emit('collapse')"
+      >
+        <PanelLeft class="size-4" />
+      </button>
+      <button
+        v-else
         class="sidebar-close ml-auto p-2 rounded-lg text-fg/60 hover:bg-fg/5 focus-visible:ring-2 focus-visible:ring-accent"
         :aria-label="t('workspace.closePlaylist')"
         @click="emit('close')"
       >
         <X class="w-4 h-4" />
       </button>
+      <button
+        type="button" class="sidebar-brand order-first rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
+        :aria-label="'Velo · ' + t('reader.home')" :title="t('reader.home')"
+        data-testid="home-logo" @click="emit('home')">
+        <VeloBrand />
+      </button>
     </div>
-    <div class="mx-4 shrink-0 space-y-1 border-b border-fg/10 pb-3">
+    <div :class="reader ? 'mx-2.5' : 'mx-4 mb-1'" class="shrink-0">
+      <button type="button" class="sidebar-import" data-testid="home-button" :aria-current="home ? 'page' : undefined" @click="emit('home')">
+        <House aria-hidden="true" />{{ t('reader.home') }}
+      </button>
+    </div>
+    <div v-if="reader" class="mx-2.5 shrink-0 pb-2 relative" @keydown.esc="if (importOpen) { $event.stopPropagation(); closeImport() }">
+      <button class="sidebar-import" @click="emit('close'); emit('live')">
+        <Radio />{{ t('meeting.title') }}
+      </button>
+      <button
+        ref="importButton" class="sidebar-import" data-testid="reader-import"
+        :aria-expanded="importOpen" @click="importOpen = !importOpen">
+        <FolderOpen />{{ t('reader.import') }}
+      </button>
+      <template v-if="importOpen">
+        <div class="fixed inset-0 z-10" @click="closeImport" />
+        <div class="import-menu" role="group" :aria-label="t('reader.import')">
+          <button class="sidebar-import" :title="t('workspace.openFile')" @click="closeImport(); openFileDialog()">
+            <FilePlus />{{ t('workspace.openFile') }}<kbd>{{ mac ? '⌘O' : 'Ctrl+O' }}</kbd>
+          </button>
+          <button class="sidebar-import" :title="t('app.openFolder')" @click="closeImport(); openDirectoryDialog()">
+            <FolderOpen />{{ t('app.openFolder') }}<kbd>{{ mac ? '⇧⌘O' : 'Ctrl+Shift+O' }}</kbd>
+          </button>
+        </div>
+      </template>
+    </div>
+    <div v-else class="mx-4 shrink-0 space-y-1 border-b border-fg/10 pb-3">
       <button
         class="sidebar-import"
         :title="t('workspace.openFile')"
@@ -63,8 +84,17 @@
         {{ t('app.openFolder') }}
       </button>
     </div>
-    <LibraryBrowser />
+    <LibraryBrowser :reader="reader" />
+    <div v-if="reader" class="settings-row">
+      <button @click="emit('close'); settings.openSettings()">
+        <Settings />{{ t('topbar.settings') }}
+      </button>
+      <button :aria-label="t('reader.theme')" :title="t('reader.theme')" @click="toggleTheme">
+        <SunMoon />
+      </button>
+    </div>
     <button
+      v-else
       class="flex items-center gap-3 mx-4 px-1 py-5 text-base text-fg/80 hover:text-accent border-t border-fg/10 focus-visible:ring-2 focus-visible:ring-accent"
       @click="settings.openSettings()"
     >
@@ -77,23 +107,36 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useWorkspaceStore } from '@/stores/workspaceStore';
 import {
-  FilePlus,
+  House, Radio, PanelLeft, SunMoon, FilePlus,
   FolderOpen,
   Settings,
   X,
 } from '@lucide/vue';
+import VeloBrand from '@/components/common/VeloBrand.vue';
 import LibraryBrowser from '@/components/library/LibraryBrowser.vue';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
 import { useI18n } from '@/composables/useI18n';
 
-const props = defineProps<{ open: boolean }>();
-const emit = defineEmits<{ (event: 'close'): void }>();
+const props = defineProps<{ open: boolean; reader?: boolean; home?: boolean }>();
+const emit = defineEmits<{ close: []; collapse: []; live: []; home: [] }>();
 const mac = /Macintosh|Mac OS X/.test(globalThis.navigator?.userAgent ?? '');
 const settings = useSettingsStore();
 const { openFileDialog, openDirectoryDialog } = useKeyboardShortcuts();
 const { t } = useI18n();
 const workspace = useWorkspaceStore();
+const importOpen = ref(false);
+const importButton = ref<HTMLButtonElement>();
+function closeImport() {
+  importOpen.value = false;
+  importButton.value?.focus();
+}
+function toggleTheme() {
+  const current = settings.settings;
+  const theme = document.documentElement.classList.contains('light') ? 'dark' : 'light';
+  void settings.saveSettings({ ...current, general: { ...current.general, theme } });
+}
+watch(() => [props.open, props.reader], () => { importOpen.value = false; });
 const panel = ref<HTMLElement>();
 const modal = computed(() => props.open && workspace.narrow);
 let previousFocus: HTMLElement | null = null;
@@ -127,31 +170,8 @@ onScopeDispose(restoreFocus);
 <style scoped>
 .sidebar-brand {
   @apply inline-flex items-center gap-3 text-fg;
-  /* Keep the whole lockup inside the draggable title area. */
-  pointer-events: none;
+  cursor: pointer;
   user-select: none;
-}
-.sidebar-brand-mark {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  color: white;
-  background:
-    radial-gradient(ellipse at 18% 0%, #58caff 0%, transparent 59%),
-    linear-gradient(145deg, #167cff 15%, #244af2 62%, #5532cc);
-  box-shadow:
-    inset 0 1px 1px rgb(255 255 255 / 45%),
-    inset 0 0 0 1px rgb(255 255 255 / 16%),
-    inset 0 -2px 4px rgb(18 15 113 / 22%),
-    0 3px 9px rgb(35 79 223 / 16%);
-}
-.sidebar-brand-mark svg {
-  width: 100%;
-  height: 100%;
-}
-.sidebar-wordmark {
-  width: 76px;
-  height: auto;
 }
 .sidebar-import {
   @apply flex w-full min-h-12 items-center gap-5 rounded-lg px-2 py-2 text-left text-base font-medium text-fg transition-colors hover:bg-accent/10 focus-visible:ring-2 focus-visible:ring-accent;
@@ -180,5 +200,36 @@ onScopeDispose(restoreFocus);
   .sidebar-close {
     display: block;
   }
+}
+.reader-sidebar {
+  width: clamp(224px, 24.2vw, 268px);
+  background: rgb(var(--velo-chrome));
+  border-color: rgb(var(--velo-fg)/.07);
+}
+.reader-sidebar .brand { height: 71px; padding: 0 13px 0 20px; }
+.reader-sidebar.mac .brand { padding-top: 20px; }
+.reader-sidebar .sidebar-brand { gap: 10px; }
+.reader-sidebar .sidebar-import {
+  font-size: 14px; font-weight: 480; gap: 11px; min-height: 39px; padding: 5px 11px;
+}
+.reader-sidebar .sidebar-import svg {
+  color: inherit; width: 18px; height: 18px; stroke-width: 1.8;
+}
+.reader-sidebar .sidebar-import[aria-current='page'],
+.reader-sidebar .sidebar-import:hover,.settings-row button:hover { background: rgb(var(--velo-fg)/.06); }
+.import-menu {
+  position: absolute; z-index: 11; top: calc(100% - 6px); left: 0; right: 0;
+  padding: 5px; border: 1px solid rgb(var(--velo-fg)/.12);
+  border-radius: 15px; background: rgb(var(--reader-box)); box-shadow: 0 6px 24px #0002;
+}
+.import-menu kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .65; }
+.settings-row { display: flex; justify-content: space-between; margin: 0 16px; padding: 12px 0; border-top: 1px solid rgb(var(--velo-fg)/.1); }
+.settings-row button { display: flex; align-items: center; gap: 8px; border-radius: 9px; padding: 6px; font-size: 14px; }
+.settings-row svg { width: 16px; height: 16px; stroke-width: 1.8; }
+@media(max-width: 899px) { .reader-sidebar { width: 258px; } }
+@media(max-height: 550px) {
+  .reader-sidebar .brand { height: 60px; }
+  .reader-sidebar .sidebar-import { min-height: 32px; }
+  .settings-row { padding: 4px 0; }
 }
 </style>

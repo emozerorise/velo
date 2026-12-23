@@ -1,61 +1,13 @@
 <template>
-  <!-- Model downloading -->
   <div
-    v-if="store.isDownloading"
-    class="flex-1 flex flex-col items-center justify-center p-8 gap-4"
+    v-if="needsModel || (store.isDownloading && !store.hasTranscript)"
+    class="flex-1 min-h-0 overflow-y-auto flex flex-col w-full max-w-[650px] mx-auto p-6"
   >
-    <Loader2 class="w-6 h-6 text-accent animate-spin" />
-    <div class="w-full">
-      <div
-        class="flex items-center justify-between text-[11px] text-fg/60 mb-1.5"
-      >
-        <span>{{ t('transcript.downloading') }}</span>
-        <span class="font-mono">{{ downloadLabel }}</span>
-      </div>
-      <div class="h-1 rounded-full bg-fg/10 overflow-hidden">
-        <div
-          class="h-full bg-blue-500 transition-[width] duration-300"
-          :style="{ width: downloadPercent }"
-        />
-      </div>
+    <div class="my-auto space-y-4">
+      <h2 class="text-xl font-semibold">{{ t('transcript.modelMissing') }}</h2>
+      <SpeechInstaller :only="store.typhoon ? 'typhoon' : 'whisper'" />
+      <button class="text-sm text-accent" @click="settings.openSettings('transcript')">{{ t('install.manage') }}</button>
     </div>
-    <button
-      class="px-3 py-1.5 rounded-lg bg-fg/[0.07] hover:bg-fg/[0.12] text-fg/80 text-xs transition-colors"
-      @click="store.cancelDownload()"
-    >
-      {{ t('transcript.cancel') }}
-    </button>
-  </div>
-
-  <!-- Model not downloaded yet -->
-  <div
-    v-else-if="needsModel"
-    class="flex-1 flex flex-col items-center justify-center text-center p-8 gap-4"
-  >
-    <Download class="w-8 h-8 text-fg/25" />
-    <button class="text-xs text-accent" @click="settings.openSettings('transcript')">{{ t('asr.model') }}</button>
-    <div>
-      <p class="text-xs font-medium text-fg/80">
-        {{ t('transcript.modelMissing') }}
-      </p>
-      <p class="mt-1.5 text-[11.5px] leading-relaxed text-fg/45">
-        {{ store.typhoon ? t('asr.edgeHelp') : t('transcript.modelExplain', { size: modelSize }) }}
-      </p>
-      <p class="mt-1 text-[11px] text-fg/30">
-        {{ t('transcript.modelPrivacy') }}
-      </p>
-    </div>
-
-    <button
-      class="w-full h-9 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-white text-[13px] font-semibold transition-all"
-      @click="store.downloadModel(store.typhoon)"
-    >
-      {{ t('transcript.download') }}
-    </button>
-
-    <p v-if="store.modelError" class="text-[11px] text-danger/90 break-words">
-      {{ store.modelError }}
-    </p>
   </div>
 
   <!-- No media -->
@@ -67,7 +19,7 @@
     <p class="text-xs">{{ t('transcript.openFirst') }}</p>
     <button
       data-testid="empty-transcript-open-file"
-      class="mt-3 px-4 py-2 rounded-lg bg-blue-500 hover:bg-blue-400 text-white text-sm"
+      class="reader-primary mt-3 px-5 py-2.5"
       @click="openFileDialog"
     >
       {{ t('workspace.openFile') }}
@@ -83,17 +35,17 @@
   <!-- Empty: offer to generate -->
   <div
     v-else-if="!store.hasTranscript"
-    class="flex-1 flex flex-col items-center justify-center text-center p-8 gap-4"
+    class="flex-1 flex flex-col w-full max-w-[650px] mx-auto items-center justify-center text-center p-6 gap-4"
   >
     <button class="text-xs text-accent" @click="settings.openSettings('transcript')">
       {{ store.typhoon ? 'Typhoon Edge · CPU' : 'Whisper Turbo' }} · {{ t('settings.tab.transcript') }}
     </button>
-    <p class="text-xs text-fg/45 max-w-[15rem]">{{ t('transcript.empty') }}</p>
+    <p class="text-sm text-fg/65 max-w-md">{{ t('transcript.empty') }}</p>
 
     <div class="w-full text-left">
       <label
         for="transcript-vocabulary"
-        class="block text-[11px] text-fg/50 mb-1.5"
+        class="block text-[13px] text-fg/65 mb-1.5"
       >
         {{ t('transcript.vocabulary') }}
         <span class="text-fg/25">{{ t('transcript.optional') }}</span>
@@ -103,15 +55,15 @@
         v-model="store.prompt"
         rows="3"
         :placeholder="t('transcript.vocabularyPlaceholder')"
-        class="w-full px-2.5 py-2 rounded-lg bg-fg/[0.07] text-fg/85 text-[11.5px] leading-relaxed outline-none placeholder:text-fg/20 resize-none"
+        class="w-full px-2.5 py-2 rounded-lg bg-fg/[0.07] text-fg/85 text-sm leading-relaxed outline-none focus:ring-1 focus:ring-accent placeholder:text-fg/50 resize-none"
       />
-      <p class="mt-1.5 text-[10.5px] text-fg/30 leading-relaxed">
+      <p class="mt-1.5 text-xs text-fg/60 leading-relaxed">
         {{ t('transcript.vocabularyHint') }}
       </p>
     </div>
 
     <label
-      class="w-full flex items-center justify-between gap-2 text-[11px] text-fg/50"
+      class="w-full flex items-center justify-between gap-2 text-[13px] text-fg/65"
     >
       <span>{{ t('transcript.spokenLanguage') }}</span>
       <select
@@ -131,7 +83,7 @@
     </label>
 
     <button
-      class="w-full h-9 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-[0.98] text-white text-[13px] font-semibold transition-all"
+      class="reader-primary min-h-10 px-5 py-2 active:scale-[0.98]"
       @click="store.generate()"
     >
       {{ t('transcript.generate') }}
@@ -144,125 +96,82 @@
 
   <!-- Transcript -->
   <template v-else>
-    <div
-      :class="
-        reading
-          ? 'px-6 sm:px-8 py-2'
-          : 'px-3 py-2 border-b border-fg/5 bg-inset/20'
-      "
-    >
-      <div
-        class="flex items-center gap-2"
-        :class="reading ? 'max-w-[58rem] mx-auto justify-end' : ''"
-      >
-        <div v-show="!reading || searchOpen || query" class="relative flex-1">
-          <Search
-            class="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg/30"
-          />
+    <div class="transcript-tools" :class="{ reader: reading }">
+      <div class="actions">
+        <div class="search-box">
+          <Search aria-hidden="true" />
           <input
+            ref="searchField"
             v-model="query"
             data-testid="transcript-search"
             type="text"
             :aria-label="t('transcript.search')"
             :placeholder="t('transcript.search')"
-            class="w-full pl-7 pr-2 py-1.5 rounded-lg bg-fg/[0.07] text-fg/85 text-xs outline-none placeholder:text-fg/25"
+            @keydown.esc.stop="query = ''"
           />
+          <span v-if="query" role="status" class="tabular-nums text-xs">{{ visibleSegments.length }}/{{ store.transcript?.segments.length }}</span>
+          <button
+            v-if="query" data-testid="clear-search" :aria-label="t('transcript.clearSearch')"
+            @click="query = ''; searchField?.focus()"
+          ><X aria-hidden="true" /></button>
         </div>
-
         <button
-          v-if="reading"
-          class="p-2 rounded-lg text-fg/45 hover:text-fg hover:bg-fg/5"
-          :aria-label="t('transcript.search')"
-          :aria-expanded="searchOpen || !!query"
-          @click="searchOpen = !searchOpen"
-        >
-          <Search class="w-4 h-4" />
-        </button>
-
-        <button
-          class="p-1.5 rounded text-fg/40 hover:text-fg transition-colors"
           :title="t('transcript.copy')"
           :aria-label="copied ? t('summary.copied') : t('transcript.copy')"
           @click="copyAll"
         >
-          <Check v-if="copied" class="w-3.5 h-3.5 text-success" />
-          <Copy v-else class="w-3.5 h-3.5" />
+          <Check v-if="copied" class="text-success" />
+          <Copy v-else />
+          <span v-if="reading">{{ t(copied ? 'summary.copied' : 'transcript.copyAll') }}</span>
         </button>
-
         <button
-          class="p-1.5 rounded text-fg/40 hover:text-fg transition-colors"
+          v-if="!store.captionSource"
+          data-testid="redo-transcript"
           :title="t('transcript.again')"
           :aria-label="t('transcript.again')"
-          @click="store.discard()"
+          :aria-expanded="confirmRedo"
+          @click="confirmRedo = !confirmRedo"
         >
-          <RefreshCw class="w-3.5 h-3.5" />
+          <RefreshCw /><span v-if="reading">{{ t('transcript.again') }}</span>
         </button>
       </div>
+      <div v-if="confirmRedo" class="redo" @keydown.esc.stop="confirmRedo = false">
+        <p>{{ t('transcript.redoWarning') }}</p>
+        <button data-testid="cancel-redo" @click="confirmRedo = false">{{ t('transcript.cancel') }}</button>
+        <button class="text-danger" @click="confirmRedo = false; store.discard()">{{ t('transcript.redoConfirm') }}</button>
+      </div>
     </div>
-
     <div
       ref="listEl"
       data-testid="transcript-scroll"
       class="flex-1 min-h-0 overflow-y-auto overscroll-contain"
-      :class="reading ? 'px-6 sm:px-8 pb-6' : 'px-2 py-2'"
+      :class="reading ? 'timeline' : 'px-2 py-2'"
     >
-      <div
-        :class="
-          reading ? 'max-w-[58rem] mx-auto space-y-2' : 'flex flex-col gap-0.5'
-        "
-      >
+      <div :class="reading ? 'timeline-body' : 'flex flex-col gap-0.5'">
         <button
           v-for="item in visibleSegments"
           :key="item.index"
           :ref="(el) => registerRow(item.index, el)"
-          :class="[
-            'w-full text-left rounded-lg transition-colors',
-            reading
-              ? 'block px-6 sm:px-12 py-3 border-l-[3px]'
-              : 'flex gap-2.5 items-baseline px-2.5 py-1.5',
-            item.index === store.activeIndex
-              ? reading
-                ? 'bg-accent/[0.07] border-accent text-fg/95'
-                : 'bg-blue-600/20 text-fg'
-              : 'border-transparent text-fg/75 hover:bg-fg/[0.04]',
-          ]"
+          :class="reading ? 'segment' : 'flex gap-2.5 items-baseline px-2.5 py-1.5 text-left rounded-lg text-fg/75 hover:bg-fg/5 aria-current:bg-accent/15'"
           :aria-current="item.index === store.activeIndex ? 'true' : undefined"
           @click="store.jumpTo(item.segment.start)"
         >
-          <span
-            class="font-mono shrink-0"
-            :class="[
-              reading ? 'block text-sm mb-2' : 'text-[10px] pt-0.5',
-              item.index === store.activeIndex || reading
-                ? 'text-accent'
-                : 'text-fg/40',
-            ]"
-          >
-            {{ formatTime(item.segment.start) }}
+          <span :class="reading ? 'stamp' : 'font-mono text-[10px] text-accent'">{{ formatTime(item.segment.start) }}</span>
+          <span v-if="!filter" class="reading-text min-w-0">{{ item.segment.text }}</span>
+          <span v-else class="reading-text min-w-0">
+            <template v-for="(part, i) in item.segment.text.split(filter)" :key="i">
+              <mark v-if="i % 2">{{ part }}</mark><template v-else>{{ part }}</template>
+            </template>
           </span>
-          <span
-            class="reading-text"
-            :class="
-              reading
-                ? 'block max-w-[80ch]'
-                : 'min-w-0 flex-1'
-            "
-            >{{ item.segment.text }}</span
-          >
         </button>
-
-        <div
-          v-if="visibleSegments.length === 0"
-          class="h-full flex items-center justify-center text-xs text-fg/30"
-        >
-          {{ t('transcript.noMatches') }}
-        </div>
+        <p v-if="!visibleSegments.length" class="p-6 text-center text-sm text-fg/60">{{ t('transcript.noMatches') }}</p>
       </div>
     </div>
   </template>
 </template>
 
 <script setup lang="ts">
+import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
 import { useSettingsStore } from '@/stores/settingsStore';
 import AudioJobProgress from './AudioJobProgress.vue';
 import { computed, nextTick, ref, watch } from 'vue';
@@ -272,8 +181,7 @@ import {
   Copy,
   Check,
   RefreshCw,
-  Loader2,
-  Download,
+  X,
 } from '@lucide/vue';
 import {
   useTranscriptStore,
@@ -283,7 +191,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useI18n } from '@/composables/useI18n';
 import { useReadingScroll } from '@/composables/useReadingScroll';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
-import { formatBytes, formatTime } from '@/utils/formatters';
+import { formatTime } from '@/utils/formatters';
 
 const props = withDefaults(
   defineProps<{ reading?: boolean; visible?: boolean }>(),
@@ -299,7 +207,17 @@ const player = usePlayerStore();
 const { openFileDialog } = useKeyboardShortcuts();
 
 const query = ref('');
-const searchOpen = ref(false);
+const searchField = ref<HTMLInputElement>();
+const confirmRedo = ref(false);
+watch(() => props.visible, () => { confirmRedo.value = false; });
+watch(() => store.transcript, () => {
+  confirmRedo.value = false;
+  query.value = '';
+});
+const filter = computed(() => {
+  const term = query.value.trim();
+  return term ? new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'i') : null;
+});
 const copied = ref(false);
 const listEl = ref<HTMLElement | null>(null);
 useReadingScroll(listEl, () => props.reading);
@@ -315,23 +233,12 @@ const needsModel = computed(
     store.engine !== null &&
     !(store.typhoon ? store.engine.typhoon_ready : store.engine.ready),
 );
-const modelSize = computed(() => formatBytes(store.engine?.model_bytes ?? 0));
-
-const downloadLabel = computed(
-  () =>
-    `${formatBytes(store.downloaded)} / ${formatBytes(store.downloadTotal)}`,
-);
-const downloadPercent = computed(() => {
-  if (store.downloadTotal <= 0) return '0%';
-  return `${Math.round((store.downloaded / store.downloadTotal) * 100)}%`;
-});
-
 const visibleSegments = computed(() => {
   const segments = store.transcript?.segments ?? [];
-  const q = query.value.trim().toLowerCase();
+  const pattern = filter.value;
   return segments
     .map((segment, index) => ({ segment, index }))
-    .filter((item) => q === '' || item.segment.text.toLowerCase().includes(q));
+    .filter((item) => !pattern || pattern.test(item.segment.text));
 });
 
 function registerRow(index: number, el: unknown) {
@@ -341,6 +248,15 @@ function registerRow(index: number, el: unknown) {
     rows.delete(index);
   }
 }
+
+defineExpose({
+  async revealSource(seconds: number) {
+    query.value = '';
+    await nextTick();
+    const index = store.transcript?.segments.findIndex(row => row.start === seconds);
+    if (index != null) rows.get(index)?.scrollIntoView({ block: 'center' });
+  },
+});
 
 // Follow the playhead, but not while the reader is searching for something.
 watch(
@@ -368,3 +284,91 @@ async function copyAll() {
   }
 }
 </script>
+
+<style scoped>
+.transcript-tools {
+  container-type: inline-size;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: rgb(var(--velo-fg)/.78);
+}
+.transcript-tools.reader { padding: 0 var(--reader-pad) 8px; }
+.actions, .redo, .search-box, .transcript-tools button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.actions { padding-bottom: 10px; border-bottom: 1px solid rgb(var(--velo-fg)/.1); }
+.search-box {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  background: rgb(var(--velo-fg)/.06);
+  border-radius: 12px;
+  color: rgb(var(--velo-fg)/.62);
+}
+.search-box:focus-within { outline: 2px solid rgb(var(--velo-accent)/.65); }
+.search-box input {
+  background: transparent;
+  min-width: 0;
+  flex: 1;
+  height: 38px;
+  font-size: 14px;
+  color: rgb(var(--velo-fg));
+  outline: none;
+}
+.transcript-tools svg { flex: none; width: 16px; height: 16px; }
+.transcript-tools button {
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+.transcript-tools button:hover { background: rgb(var(--velo-fg)/.08); }
+.search-box button { min-height: 24px; padding: 4px; }
+.redo { flex-wrap: wrap; justify-content: flex-end; padding-block: 8px; }
+.redo p { flex: 1 1 240px; }
+@container (max-width: 525px) {
+  .actions > button span { display: none; }
+  .actions > button { padding-inline: 7px; }
+  .actions { gap: 4px; }
+}
+.timeline { padding: 0 var(--reader-pad) 48px; }
+.timeline-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+.segment {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 20px;
+  align-items: baseline;
+  padding: 11px 0;
+  text-align: left;
+  border-radius: 10px;
+  color: rgb(var(--velo-fg)/.86);
+  transition: background .15s;
+  scroll-margin-block: 12px;
+}
+.timeline-body > p { grid-column: 1 / -1; }
+.segment:hover { background: rgb(var(--velo-fg)/.045); }
+.segment .reading-text { overflow-wrap: anywhere; padding-right: 6px; line-height: 1.78; }
+.stamp {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  padding: 3px 8px;
+  border-radius: 7px;
+  text-align: center;
+  color: rgb(var(--velo-accent));
+  background: rgb(var(--velo-accent)/.085);
+}
+.segment[aria-current] { color: rgb(var(--velo-fg)); background: rgb(var(--velo-accent)/.09); }
+.segment[aria-current] .stamp { color: rgb(var(--velo-surface)); background: rgb(var(--velo-accent)); }
+mark { color: inherit; background: rgb(var(--velo-warning)/.3); border-radius: 3px; }
+@supports not (grid-template-columns: subgrid) {
+  .segment { grid-template-columns: 72px minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .segment { column-gap: 10px; }
+}
+</style>

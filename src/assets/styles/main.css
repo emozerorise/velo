@@ -15,6 +15,10 @@
 }
 
 @layer components {
+  .reader-primary {
+    @apply rounded-full bg-fg text-surface text-sm font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-4;
+  }
+
   .reading-text {
     font-size: 16px;
     line-height: 1.8;
@@ -34,6 +38,11 @@ html, body, #app {
   width: 100vw;
   margin: 0;
   padding: 0;
+}
+
+/* Resolve the selection on the root where the settings store writes it. */
+html, button, input, select, textarea {
+  font-family: var(--reader-font);
 }
 
 /* While a file is loaded the video is a native window sitting *behind* this

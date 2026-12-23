@@ -266,6 +266,25 @@ describe('the transcribe-and-summarise chain', () => {
     expect(store.isRunning).toBe(false);
   });
 
+  it.each(['whisper', 'typhoon'] as const)('retranscribes with %s only for this run', async (model) => {
+    const store = useSummaryStore();
+    const speech = useTranscriptStore();
+    speech.transcript = transcript();
+    const previous = JSON.stringify(useSettingsStore().settings.transcript);
+    await store.transcribeAndSummarise(model);
+    expect(invoke).toHaveBeenCalledWith('transcript_generate', expect.objectContaining({
+      path: PATH,
+      options: expect.objectContaining({ mode: 'manual', model }),
+      ...(model === 'typhoon' ? { device: 'cpu', language: 'th' } : {}),
+    }));
+    expect(speech.typhoon).toBe(model === 'typhoon');
+    expect(called('summary_generate')).toBe(false);
+    emit('velo://transcript-ready', transcript(5));
+    await settle();
+    expect(called('summary_generate')).toBe(true);
+    expect(JSON.stringify(useSettingsStore().settings.transcript)).toBe(previous);
+  });
+
   it('retries the summary alone, never the transcription', async () => {
     const store = useSummaryStore();
     useTranscriptStore().transcript = transcript();

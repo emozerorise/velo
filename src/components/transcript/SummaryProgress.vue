@@ -110,18 +110,16 @@ const percent = computed(() =>
 <style scoped>
 .summary-progress {
   width: 100%;
-  max-width: 760px;
+  max-width: 706px;
   margin: auto;
   padding: 48px 28px 24px;
 }
 .progress-card {
   padding: 32px;
-  border: 1px solid rgb(var(--velo-accent) / 0.18);
-  border-radius: 24px;
-  background:
-    linear-gradient(145deg, rgb(var(--velo-accent) / 0.055), transparent 65%),
-    rgb(var(--velo-surface));
-  box-shadow: 0 12px 40px rgb(var(--velo-accent) / 0.055);
+  border: 1px solid rgb(var(--velo-fg) / 0.1);
+  border-radius: 16px;
+  background: rgb(var(--velo-surface));
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.05);
 }
 .progress-heading {
   display: flex;

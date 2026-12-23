@@ -110,7 +110,8 @@ export const useSettingsStore = defineStore("settings", () => {
     });
   }
   function applyFont(font: FontFamily) {
-    document.documentElement.style.setProperty("--velo-font", fontCss(font));
+    const style = document.documentElement.style;
+    style.setProperty("--velo-font", fontCss(font));
   }
   async function saveFont(font: FontFamily): Promise<boolean> {
     if (fontSaving.value) return false;
@@ -198,11 +199,11 @@ export const useSettingsStore = defineStore("settings", () => {
 
   async function saveSettings(newSettings: AppSettings): Promise<boolean> {
     const draft: AppSettings = JSON.parse(JSON.stringify(newSettings));
-    // The dedicated processor control owns this field. A modal draft or a
-    // job's automatic save must not restore the mode from an older snapshot.
+    // Dedicated controls own the font and device. Ignore stale modal drafts.
     return serializeWrite(async () => {
       const next = {
         ...draft,
+        general: { ...draft.general, font_family: settings.value.general.font_family },
         transcript: {
           ...draft.transcript,
           device: settings.value.transcript.device,

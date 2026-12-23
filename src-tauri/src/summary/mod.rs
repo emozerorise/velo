@@ -18,6 +18,7 @@ mod parts;
 pub mod pipeline;
 pub mod prompt;
 pub mod store;
+mod thai_article;
 pub mod transport;
 pub mod types;
 mod validation;

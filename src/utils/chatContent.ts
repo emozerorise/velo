@@ -1,3 +1,4 @@
+import { tableCells } from "./summaryMarkdown";
 import type { ChatSource } from "@/types/chat";
 
 type ChatLeaf =
@@ -5,9 +6,11 @@ type ChatLeaf =
   | { type: "citation"; label: string; seconds: number };
 export type ChatPart = ChatLeaf | { type: "strong"; parts: ChatLeaf[] };
 export type ChatNode =
+  | { type: "divider" }
+  | { type: "table"; headers: string[]; rows: ChatPart[][][] }
   | { type: "paragraph"; parts: ChatPart[] }
   | { type: "heading"; level: number; parts: ChatPart[] }
-  | { type: "list"; items: ChatPart[][] }
+  | { type: "list"; start?: number; items: ChatPart[][] }
   | { type: "code"; language: string; text: string };
 export const utf8Length = (text: string): number =>
   new TextEncoder().encode(text).length;
@@ -19,36 +22,36 @@ function citations(
 ): ChatLeaf[] {
   const parts: ChatLeaf[] = [];
   let previous = 0;
-  const stamp = /\[(?:(\d{1,4}):)?(\d{1,2}):(\d{2})\]/g;
+  const stamp =
+    /\[((?:\d{1,4}:)?\d{1,2}:\d{2})(?:[ \t]*[-–—][ \t]*((?:\d{1,4}:)?\d{1,2}:\d{2}))?\]/g;
+  if (!text.includes("[")) return text ? [{ type: "text", text }] : [];
+  const validSources = sources.filter(
+    ({ start, end }) =>
+      Number.isFinite(start) &&
+      Number.isFinite(end) &&
+      start >= 0 &&
+      end >= start,
+  );
+  function parseTime(label: string) {
+    const fields = label.split(":").map(Number);
+    if (fields.slice(1).some((value) => value >= 60)) return NaN;
+    return fields.reduce((sum, value) => sum * 60 + value, 0);
+  }
   for (const match of text.matchAll(stamp)) {
-    const seconds =
-      Number(match[1] ?? 0) * 3600 + Number(match[2]) * 60 + Number(match[3]);
-    const validSources = sources.filter(
-      (source) =>
-        Number.isFinite(source.start) &&
-        Number.isFinite(source.end) &&
-        source.start >= 0 &&
-        source.end >= source.start,
-    );
-    // Rust labels source starts at whole-second precision. A supplied label
-    // must still seek the actual fractional start, even for subsecond clips.
+    const seconds = parseTime(match[1]);
+    // Seek the exact source start even if the displayed time is rounded down.
     const labelledStart = validSources.find(
       (source) => Math.floor(source.start) === seconds,
     );
-    const supported =
-      Number(match[3]) < 60 &&
-      (!match[1] || Number(match[2]) < 60) &&
-      (!!labelledStart ||
-        validSources.some(
-          (source) =>
-            Number.isFinite(source.start) &&
-            Number.isFinite(source.end) &&
-            source.start >= 0 &&
-            source.end >= source.start &&
-            seconds >= source.start &&
-            seconds <= source.end,
-        ));
-    if (!supported) continue;
+    const contains = (time: number) =>
+      validSources.some(
+        (source) => time >= Math.floor(source.start) && time <= source.end,
+      );
+    if (!contains(seconds)) continue;
+    if (match[2]) {
+      const end = parseTime(match[2]);
+      if (end < seconds || !contains(end)) continue;
+    }
     const index = match.index!;
     if (index > previous)
       parts.push({ type: "text", text: text.slice(previous, index) });
@@ -108,7 +111,9 @@ export function parseChatText(
       paragraph = [];
     }
   };
-  for (const line of text.split("\n")) {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (code) {
       if (/^\s*```\s*$/.test(line)) {
         nodes.push({
@@ -130,6 +135,43 @@ export function parseChatText(
       flush();
       continue;
     }
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      flush();
+      nodes.push({ type: "divider" });
+      continue;
+    }
+    if (line.includes("|") && lines[i + 1]?.includes("|")) {
+      const headers = tableCells(line);
+      const rules = tableCells(lines[i + 1]);
+      if (
+        headers.length > 1 &&
+        rules.length === headers.length &&
+        rules.every((rule) => /^:?-+:?$/.test(rule))
+      ) {
+        flush();
+        i++;
+        const rows: ChatPart[][][] = [];
+        while (lines[i + 1]?.includes("|")) {
+          const cells = tableCells(lines[i + 1]);
+          if (cells.length !== headers.length) break;
+          rows.push(cells.map((cell) => inline(cell, sources, showTimestamps)));
+          i++;
+        }
+        const last = headers.length - 1;
+        if (
+          rows.length &&
+          /^(หลักฐานอ้างอิง|อ้างอิง|เวลาอ้างอิง|sources?|references?|timestamps?)$/i.test(
+            headers[last],
+          ) &&
+          rows.every((row) => row[last].length === 0)
+        ) {
+          headers.pop();
+          for (const row of rows) row.pop();
+        }
+        nodes.push({ type: "table", headers, rows });
+        continue;
+      }
+    }
     const heading = /^ {0,3}(#{1,6})[\t ]+(.+?)(?:[\t ]+#+)?[\t ]*$/.exec(line);
     if (heading) {
       flush();
@@ -140,13 +182,32 @@ export function parseChatText(
       });
       continue;
     }
-    const bullet = /^\s*(?:[-*+] |\d+\. )(.*)$/.exec(line);
+    const title = /^\s*\*\*(\d+(?:\.\d+)*\.?\s+.+?)\*\*\s*$/.exec(line);
+    if (title) {
+      flush();
+      nodes.push({
+        type: "heading",
+        level: /^\d+\.\d/.test(title[1]) ? 3 : 2,
+        parts: inline(title[1], sources, showTimestamps),
+      });
+      continue;
+    }
+    const bullet = /^\s*(?:[-*+]|(\d{1,9})\.)[ \t]+(.+)$/.exec(line);
     if (bullet) {
       flush();
       const last = nodes[nodes.length - 1];
-      const item = inline(bullet[1], sources, showTimestamps);
-      if (last?.type === "list") last.items.push(item);
-      else nodes.push({ type: "list", items: [item] });
+      const item = inline(bullet[2], sources, showTimestamps);
+      const start = bullet[1] === undefined ? undefined : Number(bullet[1]);
+      if (
+        last?.type === "list" &&
+        (last.start === undefined
+          ? start === undefined
+          : start === last.start + last.items.length)
+      ) {
+        last.items.push(item);
+      } else if (start !== undefined) {
+        nodes.push({ type: "list", start, items: [item] });
+      } else nodes.push({ type: "list", items: [item] });
     } else paragraph.push(line);
   }
   flush();

@@ -1,3 +1,4 @@
+import { defaults } from '@/utils/asr';
 import { choose, modeFor, type Profile } from '@/utils/asrProfile';
 import { stageClock, type Estimate } from '@/utils/stageTiming';
 import { useToast } from '@/composables/useToast';
@@ -31,6 +32,8 @@ export const TRANSCRIPT_LANGUAGES = [
   { code: 'th', key: 'transcript.lang.th' },
   { code: 'en', key: 'transcript.lang.en' },
 ] as const;
+
+export type SpeechModel = 'whisper' | 'typhoon';
 
 export const useTranscriptStore = defineStore('transcript', () => {
   const player = usePlayerStore();
@@ -81,6 +84,10 @@ export const useTranscriptStore = defineStore('transcript', () => {
   // The speech model is downloaded on first use rather than shipped, so the
   // panel has a whole state of its own before it can transcribe anything.
   const isDownloading = ref(false);
+  const installing = ref<SpeechModel | null>(null);
+  const failedInstall = ref<SpeechModel | null>(null);
+  const installStep = ref('');
+  let cancelRequested = false;
   const downloaded = ref(0);
   const downloadTotal = ref(0);
   const modelError = ref<string | null>(null);
@@ -163,7 +170,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
     );
 
     const u5 = await listen('velo://transcript-model-ready', () => {
-      void refreshEngine();
+      if (!installing.value) void refreshEngine();
     });
 
     const u6 = await listen<TranscriptDeviceEvent>(
@@ -211,7 +218,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   async function refreshEngine() {
     try {
       engine.value = await transcriptService.engineStatus();
-      isDownloading.value = engine.value.downloading;
+      isDownloading.value = !!installing.value || engine.value.downloading;
     } catch (e) {
       console.error('Failed to read transcript engine status:', e);
     }
@@ -258,37 +265,61 @@ export const useTranscriptStore = defineStore('transcript', () => {
       profile.value,
     ),
   );
+  const jobModel = ref<SpeechModel>();
   const typhoon = computed(
     () =>
       (isRunning.value && fallbackModel.value
         ? fallbackModel.value
-        : choice.value.model) === 'typhoon',
+        : (jobModel.value ?? choice.value.model)) === 'typhoon',
   );
-  async function downloadModel(useEdge = false) {
-    if (isDownloading.value) return;
-
+  function modelReady(model: SpeechModel) {
+    return !!(model === 'typhoon' ? engine.value?.typhoon_ready : engine.value?.ready);
+  }
+  function modelBytes(model: SpeechModel) {
+    return model === 'typhoon' ? 133601280 : (engine.value?.model_bytes ?? 0);
+  }
+  function downloadModel(useEdge = false) {
+    return installModels([useEdge ? 'typhoon' : 'whisper']);
+  }
+  async function installModels(requested: SpeechModel[]) {
+    if (isDownloading.value || isRunning.value) return;
+    const queue = [...new Set(requested)].filter(model => !modelReady(model));
+    if (!queue.length) return;
     modelError.value = null;
+    failedInstall.value = null;
+    cancelRequested = false;
     isDownloading.value = true;
-    downloaded.value = 0;
-    downloadTotal.value = useEdge
-      ? 133601280
-      : (engine.value?.model_bytes ?? 0);
-
     try {
-      await stopMeasure();
-      await transcriptService.downloadModel(useEdge);
+      for (const [index, model] of queue.entries()) {
+        if (cancelRequested) break;
+        installing.value = model;
+        installStep.value = queue.length > 1 ? (index + 1) + '/' + queue.length : '';
+        downloaded.value = 0;
+        downloadTotal.value = modelBytes(model);
+        await stopMeasure();
+        if (cancelRequested) break;
+        await transcriptService.downloadModel(model === 'typhoon');
+        await refreshEngine();
+        if (!modelReady(model) && !cancelRequested) throw new Error('Model unavailable after installation');
+      }
     } catch (e) {
-      modelError.value =
-        e instanceof Object && 'details' in e ? String(e.details) : String(e);
-    } finally {
-      isDownloading.value = false;
+      if (!cancelRequested) {
+        failedInstall.value = installing.value;
+        modelError.value =
+          e instanceof Object && 'details' in e ? String(e.details) : String(e);
+      }
       await refreshEngine();
+    } finally {
+      installing.value = null;
+      installStep.value = '';
+      isDownloading.value = false;
       void measure();
     }
   }
 
   /// Resolves with the bytes freed, so the caller can report the result.
   async function removeModel(useEdge = false): Promise<number> {
+    failedInstall.value = null;
     modelError.value = null;
     try {
       await stopMeasure();
@@ -304,6 +335,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   }
 
   async function cancelDownload() {
+    cancelRequested = true;
     try {
       await transcriptService.cancelDownload();
     } catch (e) {
@@ -321,6 +353,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
   }
 
   function resetJob() {
+    jobModel.value = undefined;
     isRunning.value = false;
     stage.value = null;
     progress.value = -1;
@@ -351,14 +384,15 @@ export const useTranscriptStore = defineStore('transcript', () => {
   }
 
   let startRevision = 0;
-  async function generate() {
+  async function generate(model?: SpeechModel) {
     const path = currentPath();
     if (!path || isRunning.value || captionSource.value) return;
-    const revision = ++startRevision;
-    fallbackModel.value = null;
 
+    const revision = ++startRevision;
     error.value = null;
     execution.value = null;
+    fallbackModel.value = null;
+    jobModel.value = model;
     isRunning.value = true;
     stage.value = 'extracting';
     progress.value = -1;
@@ -371,15 +405,18 @@ export const useTranscriptStore = defineStore('transcript', () => {
         resetJob();
         return;
       }
-      const options = settings.settings.transcript.asr;
+      const configured = settings.settings.transcript.asr;
+      const options = model
+        ? { ...(configured ?? defaults()), mode: 'manual' as const, model }
+        : configured;
       const mode = modeFor(options);
       const selected = choice.value;
       const manual = mode === 'manual';
       await transcriptService.generate(
         path,
-        language.value,
+        model === 'typhoon' ? 'th' : language.value,
         prompt.value,
-        manual ? settings.settings.transcript.device : selected.device,
+        model === 'typhoon' ? 'cpu' : manual ? settings.settings.transcript.device : selected.device,
         manual || !options
           ? options
           : {
@@ -459,7 +496,13 @@ export const useTranscriptStore = defineStore('transcript', () => {
     transcript,
     captionSource,
     engine,
-    typhoon, choice, profile, measuring, measureError, measure, stopMeasure,
+    typhoon,
+    choice,
+    profile,
+    measuring,
+    measureError,
+    measure,
+    stopMeasure,
     language,
     prompt,
     isRunning,
@@ -478,6 +521,12 @@ export const useTranscriptStore = defineStore('transcript', () => {
     initListeners,
     cleanupListeners,
     refreshEngine,
+    installModels,
+    installing,
+    installStep,
+    failedInstall,
+    modelReady,
+    modelBytes,
     downloadModel,
     cancelDownload,
     removeModel,

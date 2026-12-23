@@ -1,0 +1,26 @@
+[
+  {
+    "id": "rephrased",
+    "group": "mixed",
+    "file": "rephrased.wav",
+    "sourceMs": 21312.0625,
+    "reference": "ทีม Support ขอให้ตรวจสอบ Database ก่อน Login\nระบบ e-Office ไม่ส่ง Notification หลังจากแก้ไข Document\nทดสอบ API อีกครั้งก่อนกด Approve ใน Workflow",
+    "terms": ["Document", "Workflow", "Approve", "Support", "API", "Database", "e-Office", "Notification", "Login", "IGENCO", "ไม่"]
+  },
+  {
+    "id": "negative",
+    "group": "thai",
+    "file": "negative.wav",
+    "sourceMs": 9566.125,
+    "reference": "อย่าเพิ่งปิดงานเลขที่ยี่สิบสาม ลูกค้ายังไม่ได้รับเอกสาร\nแจ้งเจ้าหน้าที่ให้โทรกลับตอนเก้าโมง",
+    "terms": ["Document", "Workflow", "Approve", "Support", "API", "Database", "e-Office", "Notification", "Login", "IGENCO", "ไม่", "23", "9"]
+  },
+  {
+    "id": "silence",
+    "group": "silence",
+    "file": "silence.wav",
+    "reference": "",
+    "sourceMs": 5000,
+    "terms": ["Document", "Workflow", "Approve", "Support", "API", "Database", "e-Office", "Notification", "Login", "IGENCO"]
+  }
+]

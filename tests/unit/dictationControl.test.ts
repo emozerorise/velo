@@ -18,7 +18,7 @@ describe('inline microphone controls', () => {
   it('compact playlist conceals/cancels mic and native preview; desktop sidebar does not', async () => {
     useTranscriptStore().transcript = { path: '/a.wav', language: 'th', model: 'synthetic', prompt: '', created_at: 0, segments: [{ start: 0, end: 60, text: 'Synthetic source' }] };
     const view = mountView(TranscriptPanel, {}, getActivePinia()!); await flushDictation();
-    const toggle = view.nodes().find(node => node.props['aria-label'] === 'Playlist' && node.tagName === 'BUTTON')!;
+    const toggle = view.nodes().find(node => node.props['aria-label'] === 'Open library' && node.tagName === 'BUTTON')!;
     await f.dictation.start(); f.state('recording'); await flushDictation();
     toggle.trigger('click'); await flushDictation();
     expect(isVideoMasked.value).toBe(true); expect(f.dictation.phase).toBe('idle');

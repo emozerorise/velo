@@ -42,3 +42,36 @@ node server/meet-captions/server.mjs
 Keep both unauthenticated control ports private on a trusted isolated host. Check the browser is running before starting a job. If Chromium reports a namespace error, use a host with working browser sandbox support before connecting to Meet. Select live Thai audio in Velo. Use the desktop at http://127.0.0.1:46080/vnc.html to request admission with camera and microphone off. Leave captions off. Stop the container after the job with `docker stop velo-meet-device`.
 
 The monitor supplies one mixed channel. Names come from visible speaking indicators sampled during playout. Overlapping voices cannot be separated reliably. The adapter pipes PCM to Whisper in memory. Only text and timestamps reach the existing summary reader. The offline test used synthetic Thai speech and simulated participant indicators. Live Meet attribution remains unverified.
+
+## Local Typhoon worker
+
+Use the **Live audio · Thai** option and leave captions off. This path uses the
+existing virtual speaker or WebRTC audio adapter. Run the bot on the Velo
+machine. Install Typhoon in Velo settings and choose it explicitly or select
+Automatic with Typhoon installed. For the standard macOS application from the
+repository root, after setting up the virtual speaker above, run
+
+```sh
+export VELO_MEET_VELO_BIN="$PWD/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Velo.app/Contents/MacOS/velo"
+export VELO_TYPHOON_MODEL="$HOME/Library/Application Support/com.velo.player/typhoon-edge-33m"
+export VELO_MEET_AUDIO_CONTAINER=velo-meet-device
+node server/meet-captions/server.mjs
+```
+
+Use the actual container name and application data directory for your build.
+The app and server must use the same model. The optional VELO_TYPHOON_MODEL
+override in the desktop process refers to an already converted directory.
+Set neither path from an HTTP request. The server chooses the executable and
+model locally and forwards only the enabled dictionary and ASR options to one
+child process per meeting. The child receives length-prefixed PCM turns via
+stdin. Finish drains the queue and closes the child. Cancel discards pending
+turns. No audio file is created. The local server and Chrome debugger should
+stay bound to loopback. Use a local, downloaded Ollama model for summaries.
+
+The file installer checks SHA-256 of the pinned
+[Typhoon ASR Edge Streaming checkpoint](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming/tree/2794936b8ce171e670d44be0556e6377dfe2e1c3)
+before copying tensor ranges. When changing that checkpoint regenerate the
+index with scripts/asr/edge_index.py using a matching reference export,
+review the vocabulary offsets and config, and run the ignored
+offline_install_and_decode test with VELO_EDGE_NEMO and VELO_EDGE_WAV (the
+synthetic mixed.wav). The app never executes checkpoint code.

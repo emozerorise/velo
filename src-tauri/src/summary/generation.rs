@@ -168,6 +168,101 @@ impl<'a> Generation<'a> {
         req.system.push_str(&format!("\nFinish the complete answer within {} output tokens including citations. Avoid repetition and long verbatim quotations.", req.max_tokens));
         req
     }
+    fn local_article(&self, notes: bool) -> bool {
+        let settings = &self.input.settings;
+        !notes
+            && !self.live_meeting_retry
+            && settings.provider == "ollama"
+            && super::is_local(&settings.base_url)
+            && settings.language == "th"
+            && settings.format == crate::storage::settings_store::SummaryFormat::KeyPoints
+    }
+
+    async fn write_article(
+        &mut self,
+        source: &str,
+        labels: &BTreeSet<String>,
+        combine: bool,
+    ) -> Result<String> {
+        use super::thai_article::{self, Article};
+        let settings = &self.input.settings;
+        // Combined packets contain generated notes. Reopen their actual rows
+        // from the supplied job, never let a generated note certify itself.
+        let originals;
+        let evidence = if combine {
+            originals = self
+                .input
+                .segments
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| {
+                    let id = super::chunk::source_id(index);
+                    labels
+                        .contains(&id)
+                        .then(|| format!("[{id}] {}\n", serde_json::json!(row.text)))
+                })
+                .collect::<String>();
+            originals.as_str()
+        } else {
+            source
+        };
+        let invalid = || VeloError::Summary("summary_review_invalid".into());
+        let mut notes = String::new();
+        for reviewed in [false, true] {
+            check_cancel(self.cancel)?;
+            let (system, user) = if reviewed {
+                (
+                    prompt::THAI_REVIEW_SYSTEM.to_owned(),
+                    format!(
+                        "{evidence}\n{}",
+                        prompt::THAI_REVIEW.replace("{draft}", &notes)
+                    ),
+                )
+            } else {
+                (
+                    prompt::thai_draft_system(settings, &self.input.vocabulary),
+                    format!("{evidence}\n{}", prompt::THAI_DRAFT),
+                )
+            };
+            let mut req = completion_request(settings, system, user, false);
+            // Structured articles spend part of the answer on evidence IDs.
+            // Reserve more room only when the full source still fits.
+            let input_tokens = (req.system.len() + req.user.len()).div_ceil(3);
+            let available = (req.context_tokens as usize).saturating_sub(input_tokens);
+            req.max_tokens = req.max_tokens.max((available as u32).min(8192));
+            if !fits(&req) {
+                return Err(VeloError::Summary("summary_context_limit".into()));
+            }
+            if self.used >= 64 {
+                return Err(VeloError::Summary("summary_work_limit".into()));
+            }
+            self.used += 1;
+            let raw = transport::ollama_structured(
+                &settings.base_url,
+                self.input.api_key.as_deref(),
+                &req,
+                thai_article::schema(evidence, labels, reviewed),
+                self.cancel,
+            )
+            .await
+            .map_err(|e| match e {
+                VeloError::Model {
+                    code: ModelErrorCode::OutputLimit,
+                    ..
+                } => VeloError::Summary("summary_output_limit".into()),
+                other => other,
+            })?;
+            check_cancel(self.cancel)?;
+            let article = Article::parse(&raw, evidence, labels, reviewed).ok_or_else(invalid)?;
+            if reviewed {
+                return checked_answer(&article.markdown(), labels, false)
+                    .map_err(VeloError::Summary);
+            }
+            notes = article.notes();
+        }
+        Err(invalid())
+    }
+
     pub fn fits(&self, source: &str, notes: bool, combine: bool) -> bool {
         let req = self.request(source, notes, combine);
         fits(&req)
@@ -183,6 +278,9 @@ impl<'a> Generation<'a> {
         let req = self.request(source, notes, combine);
         if !fits(&req) {
             return Err(VeloError::Summary("summary_context_limit".into()));
+        }
+        if self.local_article(notes) {
+            return self.write_article(source, labels, combine).await;
         }
         // At most 32 terminal excerpts, their failed ancestors, and one combination.
         if self.used >= 64 {
@@ -506,6 +604,44 @@ mod wire;
 mod recovery_tests {
     use super::*;
     use wire::{Model, Reply};
+    #[tokio::test]
+    async fn thai_article_checks_plain_thai_claims_and_drops_unsubstantiated_details() {
+        let model = Model::start(|_, i| {
+            let status = if i == 0 {
+                "ทดสอบสำเร็จแล้ว"
+            } else {
+                "ยังทดสอบไม่ได้"
+            };
+            Reply::complete(serde_json::json!({
+                "sections":[{"title":"การตรวจสอบ","sentences":[{"sources":["S000001"],"text":"ทีม Security จะจัดการ"}]},
+                {"title":"สถานะการทดสอบ", "sentences":[
+                    {"sources":["S000001"],"text":status},
+
+                    {"sources":["S000002"],"text":"มีการเสนอให้ทบทวน Velo"}
+                ]}],
+                "summary":{"sources":["S000001"], "text":"หารือเรื่องการทดสอบ"}
+            }).to_string())
+        });
+        let mut input = job(model.base.clone());
+        input.settings.provider = "ollama".into();
+        input.settings.language = "th".into();
+        input.settings.format = crate::storage::settings_store::SummaryFormat::KeyPoints;
+        let cancel = AtomicBool::new(false);
+        let source = "[S000001] \"ตอนนี้ยังทดสอบไม่ได้\"\n[S000002] \"เสนอให้ทบทวน Velo\"\n";
+        let labels = BTreeSet::from(["S000001".to_string(), "S000002".to_string()]);
+        let article = Generation::new(&input, &cancel)
+            .generate(source, &labels, false, false)
+            .await
+            .unwrap();
+        assert!(article.contains("ยังทดสอบไม่ได้ [S000001]"));
+        assert!(article.contains("มีการเสนอให้ทบทวน Velo [S000002]"));
+        assert!(!article.contains("สำเร็จ") && !article.contains("Security"));
+        let calls = model.requests.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        let review = calls[1]["messages"][1]["content"].as_str().unwrap();
+        assert!(review.starts_with(source));
+        assert!(!review.contains("Security"));
+    }
 
     fn job(base: String) -> JobInput {
         JobInput {
@@ -519,6 +655,41 @@ mod recovery_tests {
             vocabulary: String::new(),
             transcript_language: "th".into(),
             api_key: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_review_never_replaces_a_draft_with_uncited_or_invented_content() {
+        for (text, id) in [
+            ("ทดสอบ进行", "S000001"),
+            ("ทีม Marketing ทดสอบ", "S000001"),
+            ("ทดสอบ Velo", "S000099"),
+            ("ทดสอบ Velo [S000002]", "S000001"),
+        ] {
+            let model =
+                Model::start(move |_, _| {
+                    Reply::complete(serde_json::json!({
+                    "summary":{"text":"วันนี้มีการทดสอบ","sources":["S000001"]},
+                    "sections":[{"title":"การทดสอบ","sentences":[{"text":text,"sources":[id]}]}]
+                }).to_string())
+                });
+            let mut input = job(model.base.clone());
+            input.settings.provider = "ollama".into();
+            input.settings.language = "th".into();
+            input.settings.format = crate::storage::settings_store::SummaryFormat::KeyPoints;
+            let cancel = AtomicBool::new(false);
+            let result = Generation::new(&input, &cancel)
+                .generate(
+                    "[S000001] วันนี้ทดสอบ Velo",
+                    &BTreeSet::from(["S000001".into()]),
+                    false,
+                    false,
+                )
+                .await;
+            assert!(
+                matches!(result,Err(VeloError::Summary(ref reason)) if reason=="summary_review_invalid")
+            );
+            assert_eq!(model.requests.lock().unwrap().len(), 2);
         }
     }
 

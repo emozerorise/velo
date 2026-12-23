@@ -3,7 +3,7 @@
     <div ref="controls" @keydown.esc="escape">
       <div class="flex items-center gap-1 pl-2 pr-1 py-0.5">
         <button
-          class="flex items-center gap-1 min-w-0 flex-1 text-left text-xs font-semibold text-fg/60"
+          class="group-toggle flex items-center gap-1 min-w-0 flex-1 text-left text-xs font-semibold text-fg/60"
           :aria-expanded="!group.collapsed"
           :disabled="searching || !library.writesEnabled"
           @click="collapse"
@@ -100,7 +100,7 @@
       </div>
     </div>
     <div v-if="!group.collapsed" class="space-y-0.5">
-      <LibraryRow v-for="item in group.items" :key="item.id" :item="item" />
+      <LibraryRow v-for="item in group.items" :key="item.id" :item="item" :reader="reader" />
     </div>
   </section>
 </template>
@@ -122,6 +122,7 @@ import LibraryNameEditor from "./LibraryNameEditor.vue";
 const props = defineProps<{
   group: ReturnType<typeof visibleLibrary>["groups"][number];
   searching?: boolean;
+  reader?: boolean;
 }>();
 const library = useLibraryStore(),
   { t } = useI18n(),

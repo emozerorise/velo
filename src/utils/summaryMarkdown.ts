@@ -33,12 +33,17 @@ export function summaryForCopy(
 ): string {
   // Read old checklist summaries as prose without rewriting saved files.
   markdown = markdown.split('\n').map(line => line.replace(taskMarker, '$1')).join('\n');
-  return showTimestamps
-    ? markdown
-    : markdown.replace(new RegExp(`[ \\t]*${STAMP.source}`, 'g'), (match, ...args: unknown[]) => {
-        const start = args[args.length - 2] as number;
-        return escapedAt(markdown, start + match.indexOf('[')) ? match : '';
-      });
+  if (showTimestamps) return markdown;
+  let result = '';
+  let last = 0;
+  for (const match of markdown.matchAll(STAMP)) {
+    const at = match.index;
+    if (escapedAt(markdown, at)) continue;
+    const between = markdown.slice(last, at);
+    if (!last || !STAMP_SEPARATOR.test(between)) result += between.replace(/[ \t]+$/, '');
+    last = at + match[0].length;
+  }
+  return result + markdown.slice(last);
 }
 
 function escapedAt(text: string, at: number): boolean {
@@ -60,6 +65,12 @@ export function groupSummarySections(
     ภาพรวม: 'overview',
     decisions: 'decisions',
     สิ่งที่ตัดสินใจ: 'decisions',
+    มติที่ประชุม: 'decisions',
+    มติการประชุม: 'decisions',
+    'key decisions': 'decisions',
+    งานที่ต้องดำเนินการ: 'actions',
+    'next steps': 'actions',
+    'executive summary': 'overview',
     'action items': 'actions',
     งานที่ต้องทำ: 'actions',
     'topics discussed': 'topics',
@@ -107,6 +118,8 @@ export function groupSummarySections(
 
 /** The renderer adds a fractional suffix when several rows share a second. */
 const STAMP = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(\.\d+)?\]/g;
+// Only a separator between two references belongs to the citation.
+const STAMP_SEPARATOR = /^[ \t]*(?:[-–—,，][ \t]*)?$/u;
 const BOLD = /\*\*(.+?)\*\*/g;
 
 export function stampToSeconds(
@@ -143,7 +156,7 @@ export function parseInline(
   for (const match of line.matchAll(STAMP)) {
     const at = match.index ?? 0;
     if (escapedAt(line, at)) continue;
-    if (at > last) parts.push(...parseBold(line.slice(last, at)));
+    const between = line.slice(last, at);
     const seconds = stampToSeconds(match[1], match[2], match[3]);
     const fraction = match[4] ?? '';
     // Parse once to preserve the exact decimal emitted by Rust.
@@ -163,7 +176,11 @@ export function parseInline(
     const source = matches?.every(row => row.start === matches[0].start) ? matches[0] : undefined;
     // Never snap a legacy/invented label to the nearest segment or interval.
     // Undefined sources retain the standalone parser API; the reader always supplies a list.
-    if (sources === undefined || (match[0] === `[${canonical}${fraction}]` && source)) {
+    const valid = sources === undefined || (match[0] === `[${canonical}${fraction}]` && !!source);
+    if (between && !(valid && parts.at(-1)?.type === 'stamp' && STAMP_SEPARATOR.test(between))) {
+      parts.push(...parseBold(between));
+    }
+    if (valid) {
       parts.push({
         type: 'stamp',
         label: match[0].slice(1, -1),
@@ -179,7 +196,7 @@ export function parseInline(
   return parts;
 }
 
-function tableCells(line: string): string[] {
+export function tableCells(line: string): string[] {
   return line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((cell) =>
     cell.trim().replace(/\\\|/g, '|'),
   );

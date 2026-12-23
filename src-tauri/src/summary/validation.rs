@@ -388,7 +388,7 @@ mod tests {
         let cited = canonical_references("ภาพรวมของระบบ [S000001, S000003]", &labels);
         assert_eq!(cited, "ภาพรวมของระบบ [S000001] [S000003]");
         assert!(validate(&cited, &labels).is_ok());
-        let missing = format!("## ภาพรวม\nประชุมสรุปงานหน้า Dashboard\n\n- {cited}");
+        let missing = format!("## ภาพรวม\nประชุมสรุปงานหน้า Hazard Mapping\n\n- {cited}");
         assert!(validate(&missing, &labels).is_err());
         let invented = canonical_references("งาน [S000001, S000002]", &labels);
         assert!(validate(&invented, &labels).is_err());

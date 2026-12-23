@@ -1,5 +1,6 @@
 <template>
   <section class="space-y-3">
+    <SpeechInstaller manage />
     <label class="flex items-center justify-between gap-3">
       <span>{{ t('asr.mode') }}</span>
       <select v-model="mode" class="field" :disabled="store.isRunning">
@@ -116,59 +117,6 @@
             : ''
         }}
       </p>
-      <button
-        v-if="
-          store.choice.model === 'whisper' &&
-          store.engine &&
-          !store.engine.ready &&
-          !store.isDownloading
-        "
-        @click="store.downloadModel(false)"
-      >
-        {{ t('transcript.download') }} Whisper Turbo
-      </button>
-    </div>
-    <div
-      class="rounded-lg border border-fg/10 p-3 flex flex-wrap items-center justify-between gap-3"
-    >
-      <p class="text-xs text-fg/70">{{ t('asr.edgeHelp') }}</p>
-      <span
-        v-if="store.engine?.typhoon_ready"
-        class="text-xs text-accent shrink-0"
-        >{{ t('asr.ready') }}</span
-      >
-      <button v-else-if="store.isDownloading" @click="store.cancelDownload()">
-        {{ t('transcript.cancel') }}
-        {{
-          Math.round(
-            (100 * store.downloaded) / Math.max(1, store.downloadTotal),
-          )
-        }}%
-      </button>
-      <button
-        v-else
-        :disabled="!store.engine"
-        @click="store.downloadModel(true)"
-      >
-        {{ t('asr.download') }}
-      </button>
-      <template v-if="store.engine?.typhoon_managed">
-        <button
-          v-if="!confirmRemove"
-          :disabled="store.isRunning || store.isDownloading"
-          @click="confirmRemove = true"
-        >
-          {{ t('settings.modelRemove') }}
-        </button>
-        <template v-else>
-          <button class="text-danger" @click="remove">
-            {{ t('settings.modelRemoveYes') }}
-          </button>
-          <button @click="confirmRemove = false">
-            {{ t('settings.modelRemoveNo') }}
-          </button>
-        </template>
-      </template>
     </div>
     <label v-if="mode === 'manual'" class="flex items-center justify-between">
       <span>{{ t('asr.threads') }}</span>
@@ -229,6 +177,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
 import { ref, computed } from 'vue';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
@@ -247,11 +196,6 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const store = useTranscriptStore();
-const confirmRemove = ref(false);
-async function remove() {
-  confirmRemove.value = false;
-  await store.removeModel(true);
-}
 const fallback = ref(defaults());
 const options = computed(() => props.settings.asr ?? fallback.value);
 const config = computed(() => props.settings);

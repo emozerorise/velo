@@ -1,65 +1,44 @@
 <template>
-  <div
-    data-testid="workspace-welcome"
-    class="welcome flex-1 min-h-0 overflow-y-auto px-6 py-8 text-center"
-  >
-    <div class="max-w-[48rem] mx-auto flex flex-col items-center gap-5">
-      <div
-        class="welcome-mark w-[136px] h-[136px] rounded-full grid place-items-center text-accent border border-accent/20 bg-accent/[0.07]"
-      >
-        <FileAudio class="w-16 h-16" :stroke-width="1.3" aria-hidden="true" />
+  <div data-testid="workspace-welcome" class="welcome flex-1 min-h-0 overflow-y-auto text-center">
+    <div class="welcome-body">
+      <div class="welcome-mark" aria-hidden="true">
+        <span class="wave"><i v-for="(h, i) in heights" :key="i" :style="{height: h + 'px'}" /></span>
+        <span class="file"><FileAudio :size="31" :stroke-width="1.55" /></span>
+        <span class="wave"><i v-for="(h, i) in heights" :key="i" :style="{height: h + 'px'}" /></span>
       </div>
-      <h2
-        class="welcome-title text-[30px] sm:text-[42px] font-semibold tracking-tight text-fg/95 leading-snug"
-      >
-        {{ t('workspace.welcomeTitle') }}
-      </h2>
-      <p
-        class="welcome-description max-w-[40rem] text-base sm:text-[22px] text-fg/65 leading-relaxed"
-      >
-        {{ t('workspace.welcomeDescription') }}
-      </p>
+      <h1>{{ t('workspace.welcomeTitle') }}</h1>
+      <p class="intro">{{ t('workspace.welcomeDescription') }}</p>
       <button
-        ref="openButton"
-        data-testid="welcome-open-file"
-        class="welcome-open inline-flex items-center justify-center gap-3 rounded-2xl bg-blue-500 hover:bg-blue-400 px-8 py-4 text-white font-semibold text-lg sm:text-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-4"
-        @click="openFileDialog"
-      >
-        <CirclePlus class="w-6 h-6" aria-hidden="true" />{{
-          t('workspace.openAudioVideo')
-        }}
+        ref="openButton" data-testid="welcome-open-file" class="welcome-open reader-primary"
+        @click="openFileDialog">
+        <CirclePlus :size="18" aria-hidden="true" />{{ t('workspace.openAudioVideo') }}
       </button>
-      <p class="text-base text-fg/50 leading-7">
-        {{ t('workspace.dropHint') }}<br />MP3 · MP4 · WAV ·
-        {{ t('workspace.moreFormats') }}
-      </p>
-      <div class="welcome-steps grid grid-cols-3 gap-4 w-full mt-3">
-        <div v-for="step in steps" :key="step.title" class="space-y-2">
-          <component
-            :is="step.icon"
-            class="w-8 h-8 mx-auto text-fg/65"
-            aria-hidden="true"
-          />
-          <p class="text-lg font-medium text-fg/85">{{ t(step.title) }}</p>
-          <p class="text-base text-fg/50 leading-relaxed">
-            {{ t(step.description) }}
-          </p>
-        </div>
-      </div>
-      <p class="mt-3 text-base text-fg/50">{{ t('workspace.manualOnly') }}</p>
+      <p class="hint">{{ t('workspace.dropHint') }} <span>MP3 · MP4 · WAV · {{ t('workspace.moreFormats') }}</span></p>
+      <SpeechInstaller home class="mt-5" />
+      <ol v-if="!speech.engine || (speech.engine.ready && speech.engine.typhoon_ready && !speech.isDownloading)" class="welcome-steps">
+        <li v-for="step in steps" :key="step.title">
+          <strong><component :is="step.icon" :size="17" aria-hidden="true" />{{ t(step.title) }}</strong>
+          <p>{{ t(step.description) }}</p>
+        </li>
+      </ol>
+      <p class="manual">{{ t('workspace.manualOnly') }}</p>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
+import { useTranscriptStore } from '@/stores/transcriptStore';
 import { ref } from 'vue';
 import { FileAudio, FileText, AudioLines, CirclePlus } from '@lucide/vue';
 import { useI18n } from '@/composables/useI18n';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
+const speech = useTranscriptStore();
 const { t } = useI18n();
 const { openFileDialog } = useKeyboardShortcuts();
 const openButton = ref<HTMLButtonElement | null>(null);
 defineExpose({ focusOpen: () => openButton.value?.focus() });
+const heights = [3, 7, 4, 12, 19, 9, 26, 39, 18, 12, 24, 10, 5];
 const steps = [
   {
     icon: FileAudio,
@@ -80,28 +59,35 @@ const steps = [
 </script>
 
 <style scoped>
-.welcome {
-  display: grid;
-  align-items: center;
+.welcome { display: flex; padding: 30px var(--reader-gutter); container-type: inline-size; }
+.welcome-body { margin: auto; width: min(100%, 720px); }
+.welcome-mark, .wave, .welcome-open, strong { display: flex; align-items: center; justify-content: center; }
+.welcome-mark { gap: 14px; margin-bottom: 22px; }
+.file { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 19px;
+  background: rgb(var(--velo-fg) / .045); border: 1px solid rgb(var(--velo-fg) / .09); }
+.wave { gap: clamp(4px, 1cqw, 8px); mask-image: linear-gradient(to right, transparent, black 60%); }
+.wave:last-child { transform: scaleX(-1); }
+.wave i { width: 2px; border-radius: 3px; background: rgb(var(--velo-fg) / .34); }
+h1 { font-size: clamp(24px, 5cqw, 32px); font-weight: 640; line-height: 1.4; letter-spacing: -.5px; text-wrap: balance; }
+.intro { max-width: 500px; margin: 10px auto 24px; font-size: 15px; line-height: 1.7; color: rgb(var(--velo-fg)/.68); text-wrap: balance; }
+.welcome-open { gap: 9px; margin: auto; min-height: 42px; padding: 10px 20px; }
+.hint, .manual, li p { font-size: 13px; line-height: 1.65; color: rgb(var(--velo-fg)/.62); }
+.hint { margin-top: 13px; }
+.hint span { display: inline-block; margin-inline: 5px; font-size: 12px; }
+.welcome-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;
+  margin-top: clamp(22px, 4.5vh, 38px); padding: 20px 16px;
+  background: rgb(var(--velo-fg)/.035); border: 1px solid rgb(var(--velo-fg)/.08); border-radius: 18px; }
+strong { gap: 8px; font-weight: 550; font-size: 14px; margin-bottom: 6px; }
+li p { text-wrap: balance; }
+.manual { margin-top: 14px; font-size: 12px; }
+@container (max-width: 500px) {
+  .welcome-steps { grid-template-columns: 1fr; gap: 14px; text-align: left; }
+  strong { justify-content: flex-start; margin-bottom: 2px; }
+  li p { margin-left: 25px; }
 }
-@media (max-height: 650px) {
-  .welcome {
-    display: block;
-    padding-top: 20px;
-  }
-  .welcome-mark,
-  .welcome-steps {
-    display: none;
-  }
-  .welcome-title {
-    font-size: 26px;
-  }
-  .welcome-description {
-    font-size: 16px;
-  }
-  .welcome-open {
-    font-size: 16px;
-    padding: 12px 20px;
-  }
+@media (max-height: 550px) {
+  .welcome-mark { display: none; }
+  .welcome { padding-block: 18px; }
+  .welcome-steps { margin-top: 18px; padding-block: 12px; }
 }
 </style>

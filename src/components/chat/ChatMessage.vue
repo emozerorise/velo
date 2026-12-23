@@ -6,14 +6,9 @@
   >
     <div
       v-if="user"
-      class="flex min-w-0 max-w-[90%] sm:max-w-[78%] flex-col items-end gap-2"
+      class="flex min-w-0 max-w-[90%] sm:max-w-[82%] flex-col items-end gap-2"
     >
-      <p class="flex items-center gap-1.5 pr-1 text-xs font-medium text-fg/60">
-        <UserRound class="w-3.5 h-3.5" aria-hidden="true" />{{ t("chat.you") }}
-      </p>
-      <div
-        class="chat-user-bubble min-w-0 rounded-[22px] rounded-tr-md border border-accent/15 bg-accent/[0.08] px-4 py-3 sm:px-5 sm:py-3.5 shadow-[0_2px_8px_rgb(0_0_0/0.025)]"
-      >
+      <div class="chat-user-bubble">
         <p
           class="reading-text whitespace-pre-wrap break-words text-fg/90 [overflow-wrap:anywhere]"
         >
@@ -21,13 +16,13 @@
         </p>
       </div>
     </div>
-    <div v-else class="w-full min-w-0 space-y-3">
+    <div v-else class="w-full min-w-0 space-y-2">
       <header class="flex flex-wrap items-center gap-x-2.5 gap-y-2">
         <span
-          class="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-accent/20 bg-accent/[0.08] text-accent shadow-[0_2px_6px_rgb(0_0_0/0.03)]"
+          class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-accent/10 text-accent"
           ><AudioLines class="w-[18px] h-[18px]" aria-hidden="true"
         /></span>
-        <p class="text-sm font-semibold text-fg/85">
+        <p class="text-sm font-medium text-fg/70">
           {{ t("chat.assistant") }}
         </p>
         <span
@@ -41,52 +36,75 @@
           />{{ t("chat.answering") }}
         </span>
       </header>
-      <div class="sm:ml-[42px] min-w-0 space-y-3">
-        <div
-          class="chat-assistant-bubble min-w-0 rounded-[22px] rounded-tl-md border border-fg/10 bg-chrome px-4 py-4 sm:px-6 sm:py-5 shadow-[0_3px_16px_rgb(0_0_0/0.035)]"
-        >
-          <div
-            class="chat-answer reading-text space-y-4 text-fg/85 [overflow-wrap:anywhere]"
-          >
-            <template v-for="(node, index) in nodes" :key="index">
-              <pre
-                v-if="node.type === 'code'"
-                class="rounded-xl border border-fg/10 bg-fg/[0.035] p-4 overflow-x-auto whitespace-pre-wrap break-words text-sm leading-relaxed"
-              ><code>{{ node.text }}</code></pre>
-              <component
-                :is="`h${Math.min(6, Math.max(3, node.level + 1))}`"
-                v-else-if="node.type === 'heading'"
-                class="chat-answer-heading font-semibold tracking-tight text-fg/95"
-                :class="
-                  node.level <= 2 ? 'text-lg leading-7' : 'text-base leading-7'
-                "
-              >
-                <ChatInline :parts="node.parts" @seek="seek" />
-              </component>
-              <ul
-                v-else-if="node.type === 'list'"
-                class="list-disc pl-5 space-y-2 marker:text-accent/70"
-              >
-                <li v-for="(parts, item) in node.items" :key="item">
-                  <ChatInline :parts="parts" @seek="seek" />
-                </li>
-              </ul>
-              <p v-else class="whitespace-pre-wrap">
-                <ChatInline :parts="node.parts" @seek="seek" />
-              </p>
-            </template>
-            <span
-              v-if="message.status === 'streaming' && !message.text"
-              class="flex gap-1.5 py-2"
-              aria-hidden="true"
+      <div class="min-w-0 space-y-3">
+        <div class="chat-answer reading-text">
+          <template v-for="(node, index) in nodes" :key="index">
+            <hr v-if="node.type === 'divider'" />
+            <div
+              v-else-if="node.type === 'table'"
+              class="answer-table overflow-x-auto"
             >
-              <span
-                v-for="dot in 3"
-                :key="dot"
-                class="w-1.5 h-1.5 rounded-full bg-accent/50"
-              />
-            </span>
-          </div>
+              <table class="w-full text-left">
+                <thead>
+                  <tr>
+                    <th
+                      v-for="(title, col) in node.headers"
+                      :key="col"
+                      scope="col"
+                      :class="columnClass(title)"
+                    >
+                      {{ title.replace(/\*\*/g, "") }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, rowId) in node.rows" :key="rowId">
+                    <td v-for="(parts, col) in row" :key="col">
+                      <ChatInline :parts="parts" @seek="seek" />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <pre
+              v-else-if="node.type === 'code'"
+              class="rounded-xl border border-fg/10 bg-fg/[0.035] p-4 overflow-x-auto whitespace-pre-wrap break-words text-sm leading-relaxed"
+            ><code>{{ node.text }}</code></pre>
+            <component
+              :is="`h${Math.min(6, Math.max(3, node.level + 1))}`"
+              v-else-if="node.type === 'heading'"
+              class="chat-answer-heading font-semibold tracking-tight text-fg/95"
+              :class="
+                node.level <= 2 ? 'text-lg leading-7' : 'text-base leading-7'
+              "
+            >
+              <ChatInline :parts="node.parts" @seek="seek" />
+            </component>
+            <component
+              :is="node.start === undefined ? 'ul' : 'ol'"
+              v-else-if="node.type === 'list'"
+              :start="node.start"
+              :class="node.start === undefined ? 'list-disc' : 'list-decimal'"
+            >
+              <li v-for="(parts, item) in node.items" :key="item">
+                <ChatInline :parts="parts" @seek="seek" />
+              </li>
+            </component>
+            <p v-else class="whitespace-pre-wrap">
+              <ChatInline :parts="node.parts" @seek="seek" />
+            </p>
+          </template>
+          <span
+            v-if="message.status === 'streaming' && !message.text"
+            class="flex gap-1.5 py-2"
+            aria-hidden="true"
+          >
+            <span
+              v-for="dot in 3"
+              :key="dot"
+              class="w-1.5 h-1.5 rounded-full bg-accent/50"
+            />
+          </span>
         </div>
         <div
           v-if="
@@ -138,7 +156,7 @@
 </template>
 <script setup lang="ts">
 import { computed } from "vue";
-import { AudioLines, LoaderCircle, UserRound } from "@lucide/vue";
+import { AudioLines, LoaderCircle } from "@lucide/vue";
 import type { ChatMessage as Message } from "@/types/chat";
 import { parseChatText, promptDraft } from "@/utils/chatContent";
 import { usePlayerStore } from "@/stores/playerStore";
@@ -166,12 +184,117 @@ const omitted = computed(
     (props.message.coverage?.omitted_pairs ?? 0) +
     (props.message.clientOmittedPairs ?? 0),
 );
+function columnClass(title: string) {
+  const label = title.replace(/\*\*/g, "").trim();
+  if (/^(#|ลำดับ|no\.?)$/i.test(label)) return "number-column";
+  if (/ผู้รับผิดชอบ|^(owner|assignee|responsible)\b/i.test(label))
+    return "owner-column";
+  if (
+    /กำหนดส่ง|กำหนดเวลา|ระยะเวลา|ครบกำหนด|^(due|deadline|timeframe)\b/i.test(
+      label,
+    )
+  )
+    return "due-column";
+}
 function seek(seconds: number) {
   player.seekAbsolute(seconds);
 }
 </script>
 <style scoped>
-.chat-answer-heading:not(:first-child) {
-  padding-top: 0.5rem;
+.chat-user-bubble {
+  text-wrap: pretty;
+  min-width: 0;
+  border-radius: 22px;
+  background: rgb(var(--velo-fg) / 0.07);
+  padding: 11px 18px;
+}
+.chat-answer {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.8;
+  color: rgb(var(--velo-fg) / 0.91);
+}
+.chat-answer > * + * {
+  margin-top: 0.75em;
+}
+.chat-answer > .chat-answer-heading {
+  line-height: 1.55;
+  letter-spacing: normal;
+  color: rgb(var(--velo-fg));
+  text-wrap: pretty;
+}
+.chat-answer > h3 {
+  font-size: 1.25em;
+}
+.chat-answer > h4 {
+  font-size: 1.08em;
+}
+.chat-answer > * + .chat-answer-heading {
+  margin-top: 1.35em;
+}
+.chat-answer > .chat-answer-heading + * {
+  margin-top: 0.4em;
+}
+.chat-answer > hr {
+  border-color: rgb(var(--velo-fg) / 0.12);
+  margin-block: 1.1em;
+}
+.chat-answer > hr + * {
+  margin-top: 0;
+}
+.chat-answer :is(ol, ul) {
+  padding-inline-start: 1.4em;
+}
+.chat-answer li {
+  padding-inline-start: 0.2em;
+}
+.chat-answer li + li {
+  margin-top: 0.35em;
+}
+.chat-answer li::marker {
+  color: rgb(var(--velo-fg) / 0.62);
+}
+.chat-answer ul li::marker {
+  font-size: 0.8em;
+}
+.answer-table {
+  font-size: 0.93em;
+  line-height: 1.65;
+  border-radius: 12px;
+  border: 1px solid rgb(var(--velo-fg) / 0.11);
+}
+.answer-table th {
+  background: rgb(var(--velo-fg) / 0.05);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.answer-table :is(th, td) {
+  padding: 13px 16px;
+  vertical-align: top;
+}
+.answer-table td {
+  border-top: 1px solid rgb(var(--velo-fg) / 0.1);
+  overflow-wrap: anywhere;
+}
+.answer-table td:not(:first-child) {
+  min-width: 8em;
+}
+.answer-table .number-column {
+  width: 3em;
+}
+.answer-table .owner-column {
+  width: 24%;
+  min-width: 12em;
+}
+.answer-table .due-column {
+  width: 23%;
+  min-width: 12em;
+}
+.answer-table table:has(.owner-column):has(.due-column) {
+  min-width: 46em;
+}
+.answer-table table:has(.number-column:first-child) :first-child:is(th, td) {
+  text-align: center;
+  color: rgb(var(--velo-fg) / 0.65);
 }
 </style>

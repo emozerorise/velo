@@ -21,7 +21,7 @@
           </IconButton>
 
           <button
-            class="w-11 h-11 mx-1 rounded-full bg-blue-500 hover:bg-blue-400 active:scale-95 text-white flex items-center justify-center transition-all no-drag"
+            class="w-11 h-11 mx-1 rounded-full bg-fg hover:opacity-90 active:scale-95 text-surface flex items-center justify-center transition-all no-drag"
             :title="isPlaying ? t('controls.pause') : t('controls.play')"
             @click="playerStore.togglePlay()"
           >

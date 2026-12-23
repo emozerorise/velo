@@ -5,7 +5,7 @@ import {
   ArrowLeft, AudioLines, ChevronDown, Link2, Circle, FileText, Folder, Mic, MonitorSpeaker,
   Pause, Play, Plus, Radio, Search, Sparkles, Square, Upload, UserRoundPlus, X,
 } from '@lucide/vue';
-import logo from '../../../src-tauri/icons/128x128.png';
+import VeloBrand from '@/components/common/VeloBrand.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useMeetingStore } from '@/stores/meetingStore';
@@ -288,7 +288,7 @@ onBeforeUnmount(stopPreview);
 <template>
   <section ref="surface" class="meeting" tabindex="-1" :aria-label="t('meeting.title')" @keydown="keydown">
     <aside class="rail">
-      <div class="brand"><img :src="logo" alt="" /> Velo</div>
+      <button class="brand" :disabled="store.active || store.checkingAudio || readerOpening" :aria-label="t('meeting.back')" @click="close"><VeloBrand /></button>
       <div class="current"><Radio :size="17" /> {{ t('meeting.title') }}</div>
       <button class="action px-3 py-2 justify-center" :disabled="store.active || store.checkingAudio" @click="store.setup()"><Plus :size="17" />{{ t('meeting.new') }}</button>
       <div class="archive">
@@ -388,7 +388,7 @@ onBeforeUnmount(stopPreview);
             <p class="hint">{{ t('meeting.prepareWhisperHint') }}</p>
             <p v-if="transcription.modelError" class="text-danger text-xs" role="alert">{{ transcription.modelError }}</p>
           </div>
-          <button v-if="!transcription.isDownloading" type="button" class="plain" :disabled="store.active" @click="transcription.downloadModel(false)">{{ t('meeting.downloadWhisper') }}</button>
+          <button v-if="!transcription.isDownloading" type="button" class="plain" :disabled="store.active" @click="transcription.downloadModel()">{{ t('meeting.downloadWhisper') }}</button>
           <button v-else type="button" class="plain" @click="transcription.cancelDownload">{{ t('meeting.cancel') }}</button>
         </div>
         <label class="check"><input v-model="allowed" type="checkbox" />{{ t('meeting.notice') }}</label>
@@ -558,27 +558,27 @@ onBeforeUnmount(stopPreview);
 
 <style scoped>
 .meeting {
-  @apply fixed inset-0 z-[51] bg-bg text-fg text-sm;
+  @apply fixed inset-0 z-[51] bg-surface text-fg text-sm;
+  font-family: var(--reader-font);
   display: grid;
-  grid-template: auto minmax(0, 1fr) auto / minmax(136px, 16.5%) minmax(0, 1fr) minmax(220px, 30%);
+  grid-template: auto minmax(0, 1fr) auto / clamp(210px, 24.2vw, 268px) minmax(0, 1fr) minmax(220px, 30%);
 }
-.rail { @apply flex flex-col gap-3 min-h-0 p-3 border-r border-fg/10; grid-row: 1 / 3; }
-.brand { @apply flex items-center gap-2 px-1 pt-7 pb-3 text-2xl font-bold; }
-.brand img { @apply w-8 h-8; }
-.current { @apply flex items-center gap-2 p-2 rounded-lg bg-accent/15 text-accent font-semibold; }
+.rail { @apply flex flex-col gap-3 min-h-0 p-3 bg-chrome border-r border-fg/10; grid-row: 1 / 3; }
+.brand { @apply flex items-center px-2 pt-4 pb-1 rounded-lg w-fit; }
+.current { @apply flex items-center gap-2 p-2 rounded-lg bg-fg/[0.06] text-fg font-medium; }
 .archive { @apply min-h-0 overflow-y-auto border-t border-fg/10 pt-3; }
 .archive h2, .mobile-history h2 { @apply font-semibold text-fg/65 text-xs mb-1 px-2; }
 .archive-item { @apply flex items-center text-left gap-2 w-full p-2 rounded-lg text-fg/75 hover:bg-fg/5 disabled:opacity-50; }
 .archive-item small { @apply ml-auto text-fg/45; }
 .archive-item[aria-current], .archive-item[aria-pressed="true"] { @apply bg-fg/[0.07] text-fg; }
-.header { @apply flex justify-between items-center border-b border-fg/10 px-5 py-3; grid-column: 2 / -1; }
-.header h1 { @apply font-bold text-xl; }
+.header { @apply flex justify-between items-center border-b border-fg/10 px-5 py-3 min-h-[60px]; grid-column: 2 / -1; }
+.header h1 { @apply font-semibold text-base; }
 .status { @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-fg/15; }
 .live-status { @apply border-danger/40 text-danger bg-danger/10; }
 .mobile-back, .mobile-history { display: none; }
 .setup { @apply min-h-0 overflow-y-auto p-5; grid-column: 2 / -1; }
-.setup-card { @apply bg-surface border border-fg/10 rounded-2xl mx-auto max-w-xl p-5 grid gap-4; }
-.setup-card h2 { @apply font-semibold text-xl; }
+.setup-card { @apply bg-surface border border-fg/10 rounded-2xl mx-auto max-w-[650px] p-6 grid gap-4; }
+.setup-card h2 { @apply font-semibold text-lg; }
 .audio-setup, .audio-check { @apply rounded-xl border border-fg/15 px-3 py-2 grid gap-2; }
 .audio-setup legend { @apply text-xs font-semibold px-1; }
 .audio-selects { @apply grid grid-cols-1 sm:grid-cols-2 gap-2; }
@@ -616,9 +616,9 @@ kbd { @apply inline-grid place-content-center min-w-6 h-6 px-1 rounded-md bg-fg/
 .caption-pairing { @apply grid gap-1.5 p-2.5 border-b border-fg/10; }
 .caption-pairing input { @apply w-full min-w-0 rounded-md px-1.5 py-1.5 text-xs bg-chrome border border-fg/15 select-text; }
 .add-person { @apply p-3 grid gap-2 border-b border-fg/10; }
-.tabs { @apply flex gap-4 px-3 border-y border-fg/10; }
-.tabs button { @apply flex items-center gap-2 py-2.5 border-b-2 border-transparent text-fg/65; }
-.tabs button[aria-pressed="true"] { @apply text-accent border-accent; }
+.tabs { @apply flex gap-1 px-3 py-2 border-y border-fg/10; }
+.tabs button { @apply flex items-center gap-2 py-1.5 px-3 rounded-lg text-fg/65; }
+.tabs button[aria-pressed="true"] { @apply text-fg bg-fg/[0.06]; }
 .notes { @apply p-3 grid gap-3; }
 .note { @apply flex items-start gap-2 min-w-0 break-words; }
 .note > span { @apply min-w-0; }
@@ -633,7 +633,7 @@ kbd { @apply inline-grid place-content-center min-w-6 h-6 px-1 rounded-md bg-fg/
 .level { @apply flex items-center gap-1.5 text-xs text-fg/70; }
 .level meter { @apply w-12 h-3 max-w-full; }
 .round { @apply rounded-full w-9 h-9 shrink-0 grid place-items-center text-white hover:brightness-110 disabled:opacity-50; }
-.action { @apply inline-flex gap-2 items-center rounded-lg text-white font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed; }
+.action { @apply inline-flex gap-2 items-center rounded-full text-surface font-medium bg-fg hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed; }
 .plain { @apply inline-flex gap-2 items-center rounded-lg p-1.5 text-fg/75 hover:bg-fg/5 hover:text-fg disabled:opacity-45 disabled:cursor-not-allowed; }
 .hint { @apply text-xs leading-relaxed text-fg/60; }
 .setup-card label:not(.check), .editor label:not(.check), .import-panel label { @apply grid gap-1.5 text-xs font-semibold; }

@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { listen } from '@tauri-apps/api/event';
 import { summaryService } from '@/services/summaryService';
 import { usePlayerStore } from './playerStore';
-import { useTranscriptStore } from './transcriptStore';
+import { useTranscriptStore, type SpeechModel } from './transcriptStore';
 import type {
   ChainStage,
   Summary,
@@ -295,13 +295,13 @@ export const useSummaryStore = defineStore('summary', () => {
   ///
   /// The preflight is the point: a stopped Ollama is found in seconds,
   /// rather than after an hour of transcription that cannot be used.
-  async function transcribeAndSummarise() {
+  async function transcribeAndSummarise(model?: SpeechModel) {
     const path = currentPath();
     if (!path || discarding.value || isRunning.value || transcripts.isRunning) return;
 
     error.value = null;
 
-    if (transcripts.hasTranscript || transcripts.captionSource) {
+    if ((transcripts.hasTranscript && !model) || transcripts.captionSource) {
       await summarise();
       return;
     }
@@ -314,7 +314,7 @@ export const useSummaryStore = defineStore('summary', () => {
 
     chained.value = true;
     stage.value = 'extracting';
-    await transcripts.generate();
+    await transcripts.generate(model);
 
     // `generate` swallows its own start-up failures, so confirm it took.
     if (!transcripts.isRunning) resetJob();

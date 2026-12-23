@@ -62,7 +62,7 @@ describe('summary provider presets', () => {
     const context: { teleports?: Record<string, string> } = {};
     await renderToString(createSSRApp(SettingsModal).use(getActivePinia()!), context);
     const html = context.teleports?.body ?? '';
-    expect(html).toContain('value="custom" selected>');
+    expect(html).toMatch(/<option value="custom"[^>]* selected>/);
     expect(html).toContain('https://llm-gateway.igenco.dev/v1');
     expect(html).toContain('type="password"');
   });
@@ -147,7 +147,7 @@ describe('summary provider presets', () => {
         context,
       );
       const html = context.teleports?.body ?? '';
-      expect(html).toContain('value="deepseek" selected>DeepSeek</option>');
+      expect(html).toMatch(/<option value="deepseek"[^>]* selected>DeepSeek<\/option>/);
       expect(html).toContain(
         locale === 'th'
           ? 'บทถอดเสียงจะถูกส่งไปที่ api.deepseek.com'

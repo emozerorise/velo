@@ -10,28 +10,34 @@
  * slate-on-light at the same alphas.
  */
 :root {
+  color-scheme: dark;
+  --reader-font: var(--velo-font, var(--system-font));
+  --system-font: -apple-system-body, ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
+  --reader-box: 48 48 49;
   --velo-bg: 10 10 15;
-  --velo-chrome: 14 14 18;
-  --velo-surface: 21 21 27;
+  --velo-chrome: 23 23 24;
+  --velo-surface: 33 33 34;
   /* Recessed areas inside a surface, always used at a low alpha. */
   --velo-inset: 0 0 0;
-  --velo-fg: 255 255 255;
-  --velo-accent: 96 165 250;
+  --velo-fg: 246 246 248;
+  --velo-accent: 130 185 255;
   --velo-success: 52 211 153;
   --velo-warning: 251 191 36;
   --velo-danger: 248 113 113;
 }
 
 .light {
+  color-scheme: light;
+  --reader-box: 255 255 255;
   --velo-bg: 241 243 246;
-  --velo-chrome: 255 255 255;
+  --velo-chrome: 247 247 248;
   --velo-surface: 255 255 255;
   /* Light grey rather than black: the same alphas have to read as "recessed"
      against a white surface. */
   --velo-inset: 148 163 184;
-  --velo-fg: 15 23 42;
+  --velo-fg: 23 23 27;
   /* Darker accents, because the 400-weights are too faint on white. */
-  --velo-accent: 37 99 235;
+  --velo-accent: 23 99 207;
   --velo-success: 5 150 105;
   --velo-warning: 217 119 6;
   --velo-danger: 220 38 38;

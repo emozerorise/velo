@@ -12,16 +12,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const chatOpen = ref(false);
   // An inline invitation should not scroll the reader until they select Chat.
   const chatInline = ref(false);
+  const dockedChat = ref(false);
+  const playerBelow = ref(true);
+  const miniPlayer = ref(false);
   const playerOpen = ref(false);
   const viewportError = ref(false);
   const compact = ref(false);
   const narrow = ref(false);
   const chatVisible = computed(
     () =>
-      view.value === 'summary' &&
+      (dockedChat.value || view.value === 'summary') &&
       chatOpen.value &&
       mode.value === 'reading' &&
-      !(compact.value && playerOpen.value),
+      (dockedChat.value || !(compact.value && playerOpen.value)),
   );
 
   function toggleTranscript() {
@@ -37,7 +40,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (inline || view.value === 'transcript' || !chatVisible.value) {
       view.value = 'summary';
       chatOpen.value = true;
-      if (compact.value) playerOpen.value = false;
+      if (compact.value && !dockedChat.value) playerOpen.value = false;
     } else chatOpen.value = false;
   }
   function togglePlayer() {
@@ -71,6 +74,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     chatOpen,
     chatInline,
     showSummaryChat,
+    dockedChat,
+    playerBelow,
+    miniPlayer,
     playerOpen,
     viewportError,
     compact,

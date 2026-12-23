@@ -3,11 +3,13 @@ import { nextVideoViewportRevision, playerService } from '@/services/playerServi
 import { useWorkspaceStore } from '@/stores/workspaceStore';
 import type { VideoViewportInput } from '@/types/workspace';
 
-export function useVideoViewport(element: Ref<HTMLElement | null>, visible: () => boolean): void {
-  onMounted(() => observeVideoViewport(element, visible));
+export function useVideoViewport(element: Ref<HTMLElement | null>, visible: () => boolean): () => void {
+  let refresh: (() => void) | undefined;
+  onMounted(() => { refresh = observeVideoViewport(element, visible); });
+  return () => refresh?.();
 }
 
-function observeVideoViewport(element: Ref<HTMLElement | null>, visible: () => boolean): void {
+function observeVideoViewport(element: Ref<HTMLElement | null>, visible: () => boolean) {
   const workspace = useWorkspaceStore();
   let disposed = false;
   let pending: number | null = null;
@@ -70,4 +72,5 @@ function observeVideoViewport(element: Ref<HTMLElement | null>, visible: () => b
     window.visualViewport?.removeEventListener('scroll', schedule);
     send(false);
   });
+  return schedule;
 }

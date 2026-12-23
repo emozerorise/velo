@@ -9,13 +9,20 @@ use std::time::Instant;
 use velo_lib::transcript::{audio, engine};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    if velo_lib::transcript::worker::run_if_requested() {
+    let threads = std::env::var("VELO_BENCH_THREADS")
+        .ok()
+        .map(|value| value.parse::<std::num::NonZeroUsize>())
+        .transpose()?
+        .map(|n| n.get());
+    if velo_lib::transcript::worker::run_with_thread_budget(threads) {
         return Ok(());
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !(4..=5).contains(&args.len()) {
         return Err("usage: transcription_bench MEDIA MODEL cpu|gpu|auto|gpu-fallback OUTPUT.json [MAX_SECONDS]".into());
     }
+    let language_hint = std::env::var("VELO_BENCH_LANGUAGE").unwrap_or_else(|_| "auto".into());
+    let prompt = std::env::var("VELO_BENCH_PROMPT").unwrap_or_default();
     let media = &args[0];
     let model = PathBuf::from(&args[1]);
     let output = PathBuf::from(&args[3]);
@@ -73,14 +80,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
     let (language, segments) = if args[2] == "gpu" {
-        engine::transcribe_with_device(&model, &samples, "auto", "", &cancel, on_progress, device)?
+        engine::transcribe_with_device(
+            &model,
+            &samples,
+            &language_hint,
+            &prompt,
+            &cancel,
+            on_progress,
+            device,
+        )?
     } else {
         let captured = execution.clone();
         engine::transcribe_with_fallback(
             &model,
             &samples,
-            "auto",
-            "",
+            &language_hint,
+            &prompt,
             &cancel,
             on_progress,
             device,
@@ -95,7 +110,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let transcription_seconds = inference_started.elapsed().as_secs_f64();
     let total_seconds = started.elapsed().as_secs_f64();
-    if language.is_empty() || segments.is_empty() {
+    if language.is_empty() || (segments.is_empty() && language_hint == "auto") {
         return Err("transcription produced no language or segments".into());
     }
     if segments.iter().any(|segment| {
@@ -123,7 +138,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "total_seconds": total_seconds,
         "realtime_factor": transcription_seconds / audio_seconds,
         "language": language,
-        "prompt": "",
+        "prompt": prompt,
         "beam_size": 5,
         "segments": segments,
         "system_info": whisper_rs::print_system_info(),

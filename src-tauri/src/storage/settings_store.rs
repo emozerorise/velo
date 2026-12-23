@@ -31,9 +31,10 @@ pub enum FontFamily {
     Kanit,
     IbmPlexSansThai,
     NotoSansThai,
+    NotoSansThaiLooped,
     #[default]
     #[serde(other)]
-    NotoSansThaiLooped,
+    SystemDefault,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,7 +307,7 @@ mod tests {
         };
         assert_eq!(
             store.load().general.font_family,
-            super::FontFamily::NotoSansThaiLooped
+            super::FontFamily::SystemDefault
         );
         let mut value = serde_json::to_value(super::AppSettings::default()).unwrap();
         value["general"]
@@ -317,6 +318,7 @@ mod tests {
         for font in [
             None,
             Some("future_font"),
+            Some("system_default"),
             Some("noto_sans_thai"),
             Some("sarabun"),
             Some("noto_sans_thai_looped"),
@@ -332,7 +334,7 @@ mod tests {
             store.save(&parsed).unwrap();
             let saved = serde_json::to_value(store.load()).unwrap();
             let expected = match font {
-                None | Some("future_font") => "noto_sans_thai_looped",
+                None | Some("future_font") => "system_default",
                 Some(font) => font,
             };
             assert_eq!(saved["general"]["font_family"], expected);

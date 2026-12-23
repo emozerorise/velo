@@ -15,7 +15,7 @@ beforeEach(() => {
   vi.stubGlobal('document', { documentElement: { style: { setProperty } } });
 });
 afterEach(() => vi.unstubAllGlobals());
-it('previews all six fonts without saving; discards drafts on remount', async () => {
+it('previews all fonts without saving; discards drafts on remount', async () => {
   const view = mountView(FontSettings, {}, getActivePinia()!);
   for (const font of fontChoices) {
     view.find(`font-${font.id}`).trigger('change');
@@ -27,7 +27,7 @@ it('previews all six fonts without saving; discards drafts on remount', async ()
   expect(setProperty).not.toHaveBeenCalled();
   view.unmount();
   const reopened = mountView(FontSettings, {}, getActivePinia()!);
-  expect(reopened.find('font-preview-name').text).toBe('Noto Sans Thai Looped');
+  expect(reopened.find('font-preview-name').text).toBe('System Default');
   reopened.unmount();
 });
 it('applies a choice and previews reset without silently saving it', async () => {
@@ -40,28 +40,28 @@ it('applies a choice and previews reset without silently saving it', async () =>
   expect(useSettingsStore().settings.general.font_family).toBe('sarabun');
   view.find('font-reset').trigger('click');
   await nextTick();
-  expect(view.find('font-preview-name').text).toBe('Noto Sans Thai Looped');
+  expect(view.find('font-preview-name').text).toBe('System Default');
   expect(useSettingsStore().settings.general.font_family).toBe('sarabun');
   expect(invoke).toHaveBeenCalledOnce();
   view.find('font-apply').trigger('click');
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(useSettingsStore().settings.general.font_family).toBe('noto_sans_thai_looped');
-  expect(setProperty).toHaveBeenLastCalledWith('--velo-font', '"Noto Sans Thai Looped"');
+  expect(useSettingsStore().settings.general.font_family).toBe('system_default');
+  expect(setProperty).toHaveBeenCalledWith('--velo-font', 'var(--system-font)');
   view.unmount();
 });
-it('starts with the looped font and applies changes only after persistence', async () => {
+it('starts with the system font and applies changes only after persistence', async () => {
   const store = useSettingsStore();
-  expect(store.settings.general.font_family).toBe('noto_sans_thai_looped');
+  expect(store.settings.general.font_family).toBe('system_default');
   let finish!: () => void;
   vi.mocked(invoke).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
   const saving = store.saveFont('prompt');
   await Promise.resolve();
-  expect(store.settings.general.font_family).toBe('noto_sans_thai_looped');
+  expect(store.settings.general.font_family).toBe('system_default');
   expect(setProperty).not.toHaveBeenCalled();
   finish();
   expect(await saving).toBe(true);
   expect(store.settings.general.font_family).toBe('prompt');
-  expect(setProperty).toHaveBeenCalledWith('--velo-font', '"Prompt"');
+  expect(setProperty).toHaveBeenCalledWith('--velo-font', '"Prompt", var(--system-font)');
 });
 it('preserves the font and other settings after a failed save', async () => {
   vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
@@ -80,4 +80,8 @@ it.each([...fontChoices, { id: 'noto_sans_thai' as const, name: 'Noto Sans Thai'
   await store.loadSettings();
   expect(store.settings.general.font_family).toBe(font.id);
   expect(setProperty).toHaveBeenCalledWith('--velo-font', fontCss(font.id));
+});
+
+it('keeps the explicit looped font distinct from the system default', () => {
+  expect(fontCss('noto_sans_thai_looped')).toBe('"Noto Sans Thai Looped", var(--system-font)');
 });

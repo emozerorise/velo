@@ -172,7 +172,7 @@ function valueLabel(index: number) {
   container-type: inline-size;
 }
 .job {
-  @apply w-full max-w-[704px] m-auto rounded-3xl border border-fg/10 bg-surface p-8 text-fg shadow-sm;
+  @apply w-full max-w-[650px] m-auto rounded-2xl border border-fg/10 bg-surface p-8 text-fg shadow-sm;
 }
 header,
 .line,
@@ -182,13 +182,13 @@ footer,
   @apply flex items-center gap-3;
 }
 .symbol {
-  @apply grid size-14 shrink-0 place-items-center rounded-2xl bg-accent/10 text-accent;
+  @apply grid size-12 shrink-0 place-items-center rounded-xl bg-fg/5 text-fg;
 }
 .symbol svg {
   @apply size-7;
 }
 h2 {
-  @apply text-2xl font-semibold leading-snug break-words;
+  @apply text-[22px] font-semibold leading-snug break-words;
 }
 .muted,
 .detail {

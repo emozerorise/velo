@@ -5,6 +5,7 @@ import { renderToString } from "vue/server-renderer";
 import SummaryTab from "@/components/transcript/SummaryTab.vue";
 import SummaryLine from "@/components/transcript/SummaryLine.vue";
 import SummarySectionBody from "@/components/transcript/SummarySectionBody.vue";
+import { prose } from "@/utils/meetingReader";
 import {
   summaryForCopy,
   groupSummarySections,
@@ -18,6 +19,20 @@ import { setLocale } from "@/composables/useI18n";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 describe("summary reading sections", () => {
+  it("removes citation separators without stripping punctuation from the article", () => {
+    const md = "ทดสอบ 2–4 รอบ [00:07]–[00:21], [07:56] แล้วแก้ไข [00:30] — [00:45]\nA, B – C [01:02:03.5] - [01:02:10]";
+    expect(summaryForCopy(md, false)).toBe("ทดสอบ 2–4 รอบ แล้วแก้ไข\nA, B – C");
+    expect(summaryForCopy(md, true)).toBe(md);
+    expect(summaryForCopy("เวลา \\[00:07] และวันที่ 1–3 [00:10], ต่อไป", false))
+      .toBe("เวลา \\[00:07] และวันที่ 1–3, ต่อไป");
+  });
+  it("keeps both range targets clickable but leaves only prose in the article and timeline", () => {
+    const sources = [7.2, 21.5, 25].map(start => ({ start, end: start + 1, text: "test" }));
+    const parts = parseInline("ร่าง [00:07]–[00:21.5], [00:25] และฉบับจริง", sources);
+    expect(parts.filter(p => p.type === "stamp").map(p => p.seconds)).toEqual([7.2, 21.5, 25]);
+    expect(prose(parts)).toBe("ร่าง และฉบับจริง");
+    expect(parseInline("เวลา [00:07]–[00:18]", sources)).toContainEqual({ type: "text", text: "–" });
+  });
   it("reads and copies doubled task bullets as ordinary list items", () => {
     const md = "## Work\n  - - [ ] Review [00:10]\n- - ordinary text";
     expect(parseSummary(md)[1]).toMatchObject({
@@ -203,10 +218,10 @@ describe("summary reading presentation", () => {
   it("explains missing references without exposing the rejected draft", async () => {
     setLocale("th");
     const store = useSummaryStore();
-    store.error = "a factual block has no source citation: Dashboard draft";
+    store.error = "a factual block has no source citation: Hazard Mapping draft";
     const html = await renderToString(createSSRApp(SummaryTab).use(getActivePinia()!));
     expect(html).toContain("อ้างอิงบทถอดเสียงไม่ครบ");
-    expect(html).not.toContain("Dashboard draft");
+    expect(html).not.toContain("Hazard Mapping draft");
     expect(html).not.toContain("a factual block");
     expect(html).toContain("Ship it");
   });

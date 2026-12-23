@@ -35,6 +35,184 @@ vi.mock("@/services/chatService", () => ({
 }));
 let chatEvents: Map<string, (event: TauriEvent<unknown>) => void>;
 describe("inline chat handlers", () => {
+  it("keeps the reader navigation on the welcome page without article actions", async () => {
+    usePlayerStore().mediaInfo = null;
+    Object.assign(window, { innerWidth: 1080, innerHeight: 720 });
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    expect(view.find("reader-import")).toBeDefined();
+    expect(view.find("workspace-welcome")).toBeDefined();
+    expect(view.find("tool-summary").props["aria-pressed"]).toBe(true);
+    view.find("tool-transcript").trigger("click");
+    await nextTick();
+    expect(view.find("tool-transcript").props["aria-pressed"]).toBe(true);
+    view.find("tool-summary").trigger("click");
+    await nextTick();
+    expect(useWorkspaceStore().view).toBe("summary");
+    expect(view.nodes().some(n => n.props["aria-haspopup"] === "dialog")).toBe(false);
+    view.unmount();
+  });
+
+  it.each(["home-logo", "home-button"])("returns to file selection with %s", async control => {
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "th", markdown: "## ภาพรวม\nสรุป",
+      created_at: 1, source_segments: 1,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const workspace = useWorkspaceStore();
+    workspace.view = "transcript";
+    workspace.playerOpen = true;
+    await nextTick();
+    view.find(control).trigger("click");
+    await nextTick();
+    expect(usePlayerStore().mediaInfo).toBeNull();
+    expect(workspace.view).toBe("summary");
+    expect(workspace.playerOpen).toBe(false);
+    expect(view.find("welcome-open-file")).toBeDefined();
+    view.unmount();
+  });
+
+  it("keeps the current summary and filename while collapsing the desktop library", async () => {
+    Object.assign(window, { innerWidth: 1280, innerHeight: 840 });
+    setLocale("th");
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "th", markdown: "## ภาพรวม\nสรุป",
+      created_at: 1, source_segments: 1,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const button = (name: string) => view.nodes().find(
+      n => n.tagName === "BUTTON" && n.props["aria-label"] === name);
+    expect(button("ย่อคลังไฟล์")).toBeDefined();
+    button("ย่อคลังไฟล์")!.trigger("click");
+    await nextTick();
+    expect(view.find("reader-library").style.display).toBe("none");
+    button("เปิดคลังไฟล์")!.trigger("click");
+    await nextTick();
+    expect(view.find("reader-library").style.display).not.toBe("none");
+    expect(view.find("reader-file").text).toBe("clip.wav");
+    expect(useWorkspaceStore().view).toBe("summary");
+    view.unmount();
+  });
+
+  it("keeps the summary toolbar compact and moves video access into More", async () => {
+    setLocale("th");
+    Object.assign(usePlayerStore().mediaInfo!, {video_codec: "h264", width: 1280, height: 720});
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "th", markdown: "## ภาพรวม\nเนื้อหา",
+      created_at: 1, source_segments: 1,
+    };
+    const workspace = useWorkspaceStore();
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const listen = view.find("tool-player");
+    expect(listen.props["aria-label"]).toBe("ตัวเล่น");
+    expect(workspace.playerOpen).toBe(false);
+    expect(workspace.playerBelow).toBe(true);
+    const controls = listen.parent!.children;
+    const actions = controls.slice(controls.indexOf(listen)).filter(n => n.tagName === "BUTTON");
+    expect(actions.map(n => n.props["aria-label"])).toEqual([
+      "ตัวเล่น", "ส่งออก PDF", "คัดลอกบทสรุป", "เพิ่มเติม",
+    ]);
+    listen.trigger("click");
+    await nextTick();
+    expect(listen.props["aria-label"]).toBe("ตัวเล่น");
+    expect(listen.props.title).toBe("ซ่อนตัวเล่น");
+    expect(workspace.playerOpen).toBe(true);
+    const reader = view.find("summary-reader");
+    reader.scrollTop = 250;
+    actions.at(-1)!.trigger("click");
+    await nextTick();
+    await nextTick();
+    expect(reader.scrollTop).toBe(250);
+    expect(actions.at(-1)!.props["aria-expanded"]).toBe(true);
+    view.find("reader-video").trigger("keydown", Object.assign(new Event("keydown"), { key: "Escape" }));
+    await nextTick();
+    expect(actions.at(-1)!.props["aria-expanded"]).toBe(false);
+    expect(actions.at(-1)!.focusCount).toBe(1);
+    actions.at(-1)!.trigger("click");
+    await nextTick();
+    view.find("reader-video").trigger("click");
+    expect(workspace.mode).toBe("video");
+    view.unmount();
+  });
+
+  it("reads cached key points as prose and surfaces explicit next steps without inventing decisions", async () => {
+    const markdown = [
+      "## ภาพรวม", "ทีมทบทวนคู่มือและรายงาน",
+      "## ประเด็นสำคัญ", "- **คู่มือ:** ปรับข้อความให้ชัด", "- **รายงาน**: รองรับการพิมพ์",
+      "- **สิ่งที่ต้องรอ:** รอผลตรวจ", "- **ขั้นตอนถัดไป**: ส่งคู่มือให้ทีม",
+    ].join("\n");
+    useSummaryStore().summary = {
+      format: "key_points", path: "/clip.wav", model: "test", language: "th",
+      markdown, created_at: 1, source_segments: 1,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const kinds = view.nodes().map(n => n.props["data-kind"]).filter(Boolean);
+    expect(kinds).toEqual(["overview", "topics", "questions", "actions"]);
+    expect(view.nodes().find(n => n.props["data-kind"] === "topics")?.tagName).toBe("SECTION");
+    const content = (n: TestNode): string => n.text + n.children.map(content).join("");
+    expect(view.nodes().filter(n => n.tagName === "H4").map(content)).toEqual(["คู่มือ", "รายงาน"]);
+    const paragraphs = view.nodes().filter(n => n.tagName === "P").map(content);
+    expect(paragraphs).toEqual(expect.arrayContaining(["ปรับข้อความให้ชัด", "รองรับการพิมพ์", "ส่งคู่มือให้ทีม"]));
+    expect(useSummaryStore().summary?.markdown).toBe(markdown);
+    view.unmount();
+  });
+
+  it("plays cited moments and attaches only the selected excerpt without sending the draft", async () => {
+    Object.assign(window, {innerHeight:720});
+    const player = usePlayerStore();
+    player.duration = 60;
+    player.currentTime = 10.4;
+    const ask = "What was decided?";
+    const chat = useChatStore();
+    chat.setDraft(ask);
+    useTranscriptStore().transcript = {
+      path: "/clip.wav", model: "cached", language: "en", prompt: "", created_at: 0,
+      segments: [{ start: 10.4, end: 16, text: "Ship on Friday" }],
+    };
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "en",
+      markdown: "## Decisions\n- Confirm launch [00:10]", created_at: 1, source_segments: 1,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const click = (label: string) => {
+      const button = view.nodes().find(n => n.tagName === "BUTTON" && (n.props["aria-label"] === label || n.text === label));
+      expect(button, label).toBeDefined();
+      button!.trigger("click");
+    };
+    view.find("reader-forward").trigger("click");
+    view.find("reader-back").trigger("click");
+    expect(invoke).toHaveBeenCalledWith("player_seek", {seconds:10, exact:true});
+    expect(invoke).toHaveBeenCalledWith("player_seek", {seconds:-10, exact:true});
+    view.find("reader-speed").trigger("change", {target:{value:"1.5"}});
+    expect(invoke).toHaveBeenCalledWith("player_set_speed", {speed:1.5});
+    view.find("reader-menu").trigger("click");
+    await nextTick();
+    view.find("reader-move").trigger("click");
+    expect(useWorkspaceStore().playerBelow).toBe(false);
+    click("Jump to 00:10");
+    expect(invoke).toHaveBeenCalledWith("player_seek_absolute", {seconds: 10.4});
+    click("Ask about this");
+    await nextTick();
+    expect(chat.excerpt).toContain("Ship on Friday");
+    expect(chat.draft).toBe(ask);
+    expect(chatService.send).not.toHaveBeenCalled();
+    view.find("tool-transcript").trigger("click");
+    await nextTick();
+    expect(chat.excerpt).toContain("00:10");
+    view.find("chat-send").trigger("click");
+    await nextTick();
+    expect(useWorkspaceStore().view).toBe("summary");
+    expect(useWorkspaceStore().chatInline).toBe(false);
+    expect(chatService.send).toHaveBeenCalledWith("/clip.wav", expect.any(String),
+      expect.stringContaining("Ship on Friday"), []);
+    view.unmount();
+  });
+
   it("opens cached summaries in place and respects closing chat after a failed regeneration", async () => {
     const summaries = useSummaryStore();
     const workspace = useWorkspaceStore();
@@ -592,7 +770,8 @@ describe("inline chat handlers", () => {
     expect(view.find("chat-draft").parent?.props.class).toContain(
       "focus-within:ring-2",
     );
-    expect(view.find("chat-send").props.class).toContain("bg-blue-600");
+    expect(view.find("chat-send").props.class).toContain("bg-fg");
+    expect(view.find("chat-send").props.class).toContain("text-surface");
     view.unmount();
   });
   it("prompt dialog is named and owns header-button Space and Tab focus", async () => {
