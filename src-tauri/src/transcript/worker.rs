@@ -20,6 +20,7 @@ struct Request {
     prompt: String,
     device: TranscriptionDevice,
     samples: usize,
+    options: super::options::Options,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,7 +50,7 @@ fn send(frame: &Frame) {
     }
 }
 
-/// Called before Tauri setup in both the app and the diagnostic executable.
+/// Called before Tauri setup in the desktop app.
 pub fn run_if_requested() -> bool {
     run_with_thread_budget(None)
 }
@@ -92,6 +93,16 @@ fn worker_main(threads: Option<usize>) -> Result<(String, Vec<TranscriptSegment>
         samples.push(f32::from_le_bytes(bytes));
     }
     watch_parent(input);
+    if request.options.model == super::options::Recognizer::Typhoon {
+        return super::edge::Decoder::new(
+            Path::new(&request.model),
+            &request.options,
+            &request.prompt,
+        )?
+        .transcribe(&samples, request.options.vad, |value| {
+            send(&Frame::Progress { value })
+        });
+    }
     if !cfg!(windows) && request.device == TranscriptionDevice::Gpu && !engine::gpu_available() {
         return Err(VeloError::GpuUnavailable);
     }
@@ -104,7 +115,8 @@ fn worker_main(threads: Option<usize>) -> Result<(String, Vec<TranscriptSegment>
         Arc::new(|value| send(&Frame::Progress { value })),
         engine::CHUNK_SECONDS,
         request.device,
-        threads,
+        threads.or(request.options.threads),
+        request.options.vad,
         |name| send(&Frame::Gpu { name }),
     )
 }
@@ -144,6 +156,7 @@ pub fn transcribe(
     cancel: &Arc<AtomicBool>,
     on_progress: ProgressFn,
     device: TranscriptionDevice,
+    options: &super::options::Options,
     on_gpu: impl Fn(String),
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     let request = Request {
@@ -155,7 +168,13 @@ pub fn transcribe(
         prompt: prompt.into(),
         device,
         samples: samples.len(),
+        options: options.clone(),
     };
+    let command = worker_command()?;
+    run_child(command, &request, samples, cancel, on_progress, on_gpu)
+}
+
+fn worker_command() -> Result<Command> {
     let mut command = Command::new(std::env::current_exe().map_err(io_error)?);
     command.arg(WORKER_ARG);
     #[cfg(target_os = "windows")]
@@ -163,16 +182,61 @@ pub fn transcribe(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    run_child(command, &request, samples, cancel, on_progress, on_gpu)
+    Ok(command)
+}
+
+pub(super) fn benchmark(
+    path: &Path,
+    samples: &[f32],
+    options: &super::options::Options,
+    device: TranscriptionDevice,
+    cancel: &AtomicBool,
+    peak: &mut u64,
+) -> Result<bool> {
+    let request = Request {
+        model: path.to_string_lossy().into_owned(),
+        language: "th".into(),
+        prompt: String::new(),
+        device,
+        samples: samples.len(),
+        options: options.clone(),
+    };
+    let confirmed = AtomicBool::new(false);
+    let (_, segments) = run_monitored(
+        worker_command()?,
+        &request,
+        samples,
+        cancel,
+        Arc::new(|_| {}),
+        |_| confirmed.store(true, Ordering::Relaxed),
+        Some(peak),
+    )?;
+    Ok(
+        (device != TranscriptionDevice::Gpu || confirmed.load(Ordering::Relaxed))
+            && segments.iter().any(|r| !r.text.trim().is_empty()),
+    )
 }
 
 fn run_child(
+    command: Command,
+    request: &Request,
+    samples: &[f32],
+    cancel: &AtomicBool,
+    on_progress: ProgressFn,
+    on_gpu: impl Fn(String),
+) -> Result<(String, Vec<TranscriptSegment>)> {
+    run_monitored(command, request, samples, cancel, on_progress, on_gpu, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_monitored(
     mut command: Command,
     request: &Request,
     samples: &[f32],
     cancel: &AtomicBool,
     on_progress: ProgressFn,
     on_gpu: impl Fn(String),
+    mut peak: Option<&mut u64>,
 ) -> Result<(String, Vec<TranscriptSegment>)> {
     if cancel.load(Ordering::Relaxed) {
         return Err(io_error("cancelled"));
@@ -225,7 +289,23 @@ fn run_child(
         Ok(stdin)
     });
     let mut result = None;
+    let mut monitor = peak.as_ref().map(|_| sysinfo::System::new());
+    let start = std::time::Instant::now();
     loop {
+        if let (Some(sys), Some(peak)) = (&mut monitor, peak.as_deref_mut()) {
+            if start.elapsed() > Duration::from_secs(120) {
+                return Err(io_error("Benchmark timed out"));
+            }
+            let pid = sysinfo::Pid::from_u32(child.0.id());
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::Some(&[pid]),
+                false,
+                sysinfo::ProcessRefreshKind::nothing().with_memory(),
+            );
+            if let Some(proc) = sys.process(pid) {
+                *peak = (*peak).max(proc.memory());
+            }
+        }
         if cancel.load(Ordering::Relaxed) {
             return Err(io_error("cancelled"));
         }
@@ -302,6 +382,7 @@ mod tests {
             prompt: String::new(),
             device: TranscriptionDevice::Gpu,
             samples: 0,
+            options: Default::default(),
         }
     }
     #[test]

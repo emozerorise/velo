@@ -569,6 +569,7 @@ async fn chat_never_writes_summary_or_transcript_cache() {
         .to_string();
     transcripts
         .save(&Transcript {
+            run: None,
             path: alias.clone(),
             language: "en".into(),
             model: "synthetic".into(),
@@ -700,6 +701,7 @@ fn canonical_cache_miss_uses_latest_alias_without_migrating_files() {
         let path = alias.to_str().unwrap().to_string();
         store
             .save(&Transcript {
+                run: None,
                 path: path.clone(),
                 language: "en".into(),
                 model: "synthetic".into(),

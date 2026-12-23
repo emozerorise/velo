@@ -651,3 +651,37 @@ async fn live_meeting_fallback_quotes_the_transcript_and_identifies_the_fallback
     assert!(!result.markdown.contains("invented outcome"));
     assert_eq!(model.requests.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn regenerated_summary_and_clear_survive_reopening_without_removing_transcript() {
+    use velo_lib::transcript::{Transcript, TranscriptStore};
+    let model = Model::start(|r, _| reply(r));
+    let mut input = job(model.base.clone(), 2, 20);
+    let root = std::env::temp_dir().join(format!("velo-reopen-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let summaries = || SummaryStore::open(root.join("summaries")).unwrap();
+    let transcripts = || TranscriptStore::open(root.join("transcripts")).unwrap();
+    let source: Transcript = serde_json::from_value(serde_json::json!({
+        "path": input.path, "model": "typhoon-edge-33m", "language": "th",
+        "created_at": 100, "segments": input.segments,
+        "run": {"elapsed_ms":4820,"mode":"speed","requested_language":"th",
+                "model_fallback":false,"execution":{"device":"cpu","fallback":null}}
+    }))
+    .unwrap();
+    transcripts().save(&source).unwrap();
+    for name in ["first", "replacement"] {
+        input.settings.model = name.into();
+        pipeline::run(&summaries(), &input, &false.into(), |_, _, _| {})
+            .await
+            .unwrap();
+        let saved = summaries().load(&input.path).unwrap();
+        assert_eq!(saved.model, name);
+        assert!(saved.elapsed_ms.is_some());
+    }
+    summaries().delete(&input.path).unwrap();
+    assert!(summaries().load(&input.path).is_none());
+    let kept = transcripts().load(&input.path).unwrap();
+    assert_eq!(kept.run.unwrap().elapsed_ms, 4820);
+    assert_eq!(kept.segments[0].text, input.segments[0].text);
+    std::fs::remove_dir_all(root).unwrap();
+}
