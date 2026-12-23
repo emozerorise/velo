@@ -75,3 +75,23 @@ it('returns Thai text and timing from a live audio job without returning PCM', a
   });
   expect(close).toHaveBeenCalledTimes(1);
 });
+
+it('routes an explicit Typhoon request only to its own session and closes it at the end', async () => {
+  const pcm = Buffer.from(Int16Array.from({ length: 4096 }, () => 1800).buffer).toString('base64');
+  const frames = [0, 0.256, 0.512].map(t => ({stream:'virtual', t, pcm}));
+  const read = vi.fn().mockResolvedValueOnce({inCall:true,tracks:1,frames})
+    .mockResolvedValue({inCall:false,tracks:1,frames:[]});
+  const session = {transcribe:vi.fn(async () => 'API'), close:vi.fn()};
+  const openEdge = vi.fn(()=>session);
+  const transcribe = vi.fn();
+  const server = createMeetServer({openEdge,transcribe,interval:5,openRoom:async()=>({read,close:async()=>{}})});
+  const asr = {model:'typhoon',enabled:true,dictionary:[{text:'API',spoken:['เอพีไอ']}]};
+  await new Promise(resolve=>server.emit('request',{
+    method:'POST',url:'/jobs',headers:{},
+    async *[Symbol.asyncIterator]() {yield JSON.stringify({url:'abc-defg-hij',mode:'audio',asr});},
+  },{writeHead(status){expect(status).toBe(201);},end:resolve}));
+  await vi.waitFor(()=>expect(session.close).toHaveBeenCalledTimes(1));
+  expect(openEdge).toHaveBeenCalledWith(asr);
+  expect(session.transcribe).toHaveBeenCalledTimes(1);
+  expect(transcribe).not.toHaveBeenCalled();
+});

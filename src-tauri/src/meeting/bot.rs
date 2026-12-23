@@ -96,6 +96,7 @@ fn source_for_mode(id: &str, rows: Vec<Caption>, audio: bool) -> Result<Transcri
 
 #[tauri::command]
 pub async fn meeting_bot_request(
+    storage: State<'_, crate::commands::settings::StorageState>,
     transcripts: State<'_, TranscriptState>,
     action: Action,
     input: String,
@@ -104,6 +105,9 @@ pub async fn meeting_bot_request(
         std::env::var("VELO_MEET_BOT_URL").unwrap_or_else(|_| "http://127.0.0.1:47819".into());
     let mut url = Url::parse(&configured).map_err(|_| "bot_address")?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if matches!(action, Action::StartAudio) && !local {
+        return Err("bot_address".into());
+    }
     let token = std::env::var("VELO_MEET_BOT_TOKEN").unwrap_or_default();
     if !(url.scheme() == "https" || (local && url.scheme() == "http"))
         || !url.username().is_empty()
@@ -114,7 +118,8 @@ pub async fn meeting_bot_request(
     {
         return Err("bot_address".into());
     }
-    let client = Client::builder()
+    let builder = Client::builder();
+    let client = if local { builder.no_proxy() } else { builder }
         .redirect(Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
@@ -128,9 +133,24 @@ pub async fn meeting_bot_request(
             } else {
                 "captions"
             };
-            client
-                .post(url)
-                .json(&serde_json::json!({ "url": input, "mode": mode }))
+            let mut body = serde_json::json!({ "url": input, "mode": mode });
+            if mode == "audio" {
+                let mut opts = storage.settings.load().transcript.asr;
+                let ready = crate::transcript::edge::resolve(&transcripts.app_data_dir).is_some();
+                if opts.mode != crate::transcript::options::Mode::Manual && ready {
+                    opts.model = crate::transcript::options::Recognizer::Typhoon;
+                    opts.threads = Some(2);
+                }
+                opts.resolve(true, ready)
+                    .map_err(|_| "invalid_vocabulary")?;
+                if opts.model == crate::transcript::options::Recognizer::Typhoon {
+                    if !ready {
+                        return Err("thai_model_unavailable".into());
+                    }
+                    body["asr"] = serde_json::json!(opts);
+                }
+            }
+            client.post(url).json(&body)
         }
         _ if !valid_id(&input) => return Err("bot_job".into()),
         Action::Status => {

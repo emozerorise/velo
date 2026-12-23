@@ -1,3 +1,4 @@
+import { edgeSession } from './edge.mjs';
 import { createServer } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -28,7 +29,7 @@ async function readBody(request) {
   let body = '';
   for await (const chunk of request) {
     body += chunk;
-    if (body.length > 2048) throw new Error('invalid_request');
+    if (body.length > 32768) throw new Error('invalid_request');
   }
   return JSON.parse(body);
 }
@@ -41,14 +42,14 @@ function allowed(token, header) {
 }
 
 export function createMeetServer({
-  openRoom = openChromeRoom, token = '', interval = 750, transcribe, monitor,
+  openRoom = openChromeRoom, token = '', interval = 750, transcribe, monitor, openEdge,
 } = {}) {
   const jobs = new Map();
   let active = false;
 
-  async function run(job, url) {
+  async function run(job, url, session) {
     const rows = new Map();
-    const audio = job.mode === 'audio' ? createAudioTurns(transcribe, row => {
+    const audio = job.mode === 'audio' ? createAudioTurns(session?.transcribe ?? transcribe, row => {
       rows.set(row.id, row);
       job.count = rows.size;
     }) : null;
@@ -123,6 +124,7 @@ export function createMeetServer({
           job.error ??= error.message;
         }
       }
+      session?.close();
       active = false;
       if (job.stop === 'cancel') {
         jobs.delete(job.id);
@@ -149,19 +151,26 @@ export function createMeetServer({
     if (request.method === 'POST' && request.url === '/jobs') {
       let url;
       let mode;
+      let asr;
       try {
         const body = await readBody(request);
         url = meetingUrl(body.url);
         mode = body.mode ?? 'captions';
+        asr = body.asr;
       } catch { /* Invalid JSON. */ }
       if (!url) return reply(400, { error: 'invalid_meeting' });
       if (!['captions', 'audio'].includes(mode)) return reply(400, { error: 'invalid_mode' });
-      if (mode === 'audio' && !transcribe) return reply(503, { error: 'thai_model_unavailable' });
+      const edge = mode === 'audio' && asr?.model === 'typhoon';
+      if (mode === 'audio' && !(edge ? openEdge : transcribe)) return reply(503, { error: 'thai_model_unavailable' });
       if (active) return reply(409, { error: 'bot_busy' });
       const job = { id: randomUUID(), phase: 'waiting', count: 0, mode };
+      let session;
+      try {
+        if(edge) session=openEdge(asr);
+      } catch { return reply(503, { error: 'thai_model_unavailable' }); }
       active = true;
       jobs.set(job.id, job);
-      void run(job, url);
+      void run(job, url, session);
       return reply(201, { id: job.id, mode });
     }
     const route = /^\/jobs\/([0-9a-f-]{36})(?:\/(finish|cancel))?$/.exec(request.url ?? '');
@@ -186,6 +195,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const transcribe = model && whisperThai(model, process.env.VELO_MEET_WHISPER_CLI);
   const container = process.env.VELO_MEET_AUDIO_CONTAINER;
   const monitor = container ? speaker => startMonitor(container, speaker) : undefined;
-  const server = createMeetServer({ token, transcribe, monitor });
+  const binary = process.env.VELO_MEET_VELO_BIN;
+  const edge = process.env.VELO_TYPHOON_MODEL;
+  const openEdge = binary && edge ? options => edgeSession(binary,edge,options) : undefined;
+  const server = createMeetServer({ token, transcribe, monitor, openEdge });
   server.listen(port, '127.0.0.1', () => console.log(`Meet caption server ready at 127.0.0.1:${port}`));
 }

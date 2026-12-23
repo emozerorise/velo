@@ -31,7 +31,7 @@ export function waveBuffer(frames) {
 
 export function whisperThai(model, cli = 'whisper-cli') {
   return (wav, signal) => new Promise((resolve, reject) => {
-    const args = ['-m', model, '-l', 'th', '-f', '-', '-nt', '-np', '-sns', '-bo', '1', '-bs', '1', '-otxt', '-of', '-'];
+    const args = ['-m', model, '-l', 'th', '-f', '-', '-nt', '-np', '-sns', '-bo', '1', '-bs', '1'];
     const process = spawn(cli, args, {
       stdio: ['pipe', 'pipe', 'ignore'],
       signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),

@@ -3,6 +3,7 @@ use crate::errors::{Result, VeloError};
 use std::path::{Path, PathBuf};
 use typhoon_asr::{Boost, Entry, Keyword, Model};
 pub mod install;
+pub mod live;
 
 pub fn resolve(root: &Path) -> Option<PathBuf> {
     let path = std::env::var_os("VELO_TYPHOON_MODEL")
