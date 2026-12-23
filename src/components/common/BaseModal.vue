@@ -3,7 +3,7 @@
     <Transition name="fade">
       <div
         v-if="isOpen"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70"
+        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-sm"
         @click.self="$emit('close')"
       >
         <div
@@ -12,42 +12,45 @@
           aria-modal="true"
           :aria-label="title"
           tabindex="-1"
-          :class="wide ? 'max-w-2xl' : 'max-w-lg'"
-          class="relative w-full overflow-hidden bg-surface border border-fg/10 rounded-2xl shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)] text-fg animate-in fade-in zoom-in-95 duration-150"
+          :class="$slots.layout ? 'max-w-[880px]' : wide ? 'max-w-2xl' : 'max-w-lg'"
+          class="reader-dialog relative w-full overflow-hidden bg-surface border border-fg/10 rounded-[20px] shadow-[0_18px_60px_rgb(0_0_0_/_0.18)] text-fg animate-in fade-in zoom-in-95 duration-150"
           @keydown.stop="modalKey"
         >
-          <!-- Header -->
-          <div
-            class="flex items-center justify-between px-6 py-4 border-b border-fg/10"
-          >
-            <h3 class="text-[15px] font-semibold text-fg">
-              {{ title }}
-            </h3>
-            <button
-              :aria-label="t('common.close')"
-              class="p-1 rounded-lg text-fg/50 hover:text-fg hover:bg-fg/10 transition-colors"
-              @click="$emit('close')"
+          <slot v-if="$slots.layout" name="layout" />
+          <template v-else>
+            <!-- Header -->
+            <div
+              class="flex items-center justify-between px-6 py-4 border-b border-fg/10"
             >
-              <svg
-                class="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
+              <h3 class="text-[15px] font-semibold text-fg">
+                {{ title }}
+              </h3>
+              <button
+                :aria-label="t('common.close')"
+                class="p-1 rounded-lg text-fg/50 hover:text-fg hover:bg-fg/10 transition-colors"
+                @click="$emit('close')"
               >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
-            </button>
-          </div>
+                <svg
+                  class="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
 
-          <!-- Body -->
-          <div class="px-6 py-4 max-h-[70vh] overflow-y-auto">
-            <slot />
-          </div>
+            <!-- Body -->
+            <div class="px-6 py-4 max-h-[70vh] overflow-y-auto">
+              <slot />
+            </div>
+          </template>
         </div>
       </div>
     </Transition>
@@ -144,4 +147,8 @@ onScopeDispose(restoreFocus);
 .fade-leave-to {
   opacity: 0;
 }
+</style>
+
+<style scoped>
+.reader-dialog { font-family: var(--reader-font); }
 </style>

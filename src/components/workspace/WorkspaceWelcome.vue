@@ -14,7 +14,8 @@
         <CirclePlus :size="18" aria-hidden="true" />{{ t('workspace.openAudioVideo') }}
       </button>
       <p class="hint">{{ t('workspace.dropHint') }} <span>MP3 · MP4 · WAV · {{ t('workspace.moreFormats') }}</span></p>
-      <ol class="welcome-steps">
+      <SpeechInstaller home class="mt-5" />
+      <ol v-if="!speech.engine || (speech.engine.ready && speech.engine.typhoon_ready && !speech.isDownloading)" class="welcome-steps">
         <li v-for="step in steps" :key="step.title">
           <strong><component :is="step.icon" :size="17" aria-hidden="true" />{{ t(step.title) }}</strong>
           <p>{{ t(step.description) }}</p>
@@ -26,10 +27,13 @@
 </template>
 
 <script setup lang="ts">
+import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
+import { useTranscriptStore } from '@/stores/transcriptStore';
 import { ref } from 'vue';
 import { FileAudio, FileText, AudioLines, CirclePlus } from '@lucide/vue';
 import { useI18n } from '@/composables/useI18n';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
+const speech = useTranscriptStore();
 const { t } = useI18n();
 const { openFileDialog } = useKeyboardShortcuts();
 const openButton = ref<HTMLButtonElement | null>(null);
