@@ -14,6 +14,26 @@ import { emptyLibrary } from '@/types/library';
 beforeEach(() => setLocale('en'));
 const ipc=vi.hoisted(()=>({invoke:vi.fn()}));
 vi.mock('@tauri-apps/api/core',()=>ipc);
+it('puts the meeting title above its original filename only in the reader', async () => {
+  const pinia = createPinia();
+  const data = emptyLibrary();
+  const name = 'การบันทึกการประชุม Meeting Title UAT-20261217_130000.mp4';
+  data.recordings.push({
+    id: 'uat', path: '/' + name, display_name: null, project_id: null,
+    pinned: false, added_at: 0, duration: 100,
+  });
+  ipc.invoke.mockResolvedValueOnce(data);
+  await useLibraryStore(pinia).initialize();
+  const view = mountView(LibraryBrowser, { reader: true }, pinia);
+  const labels = () => view.nodes().filter(n => n.tagName === 'SPAN').map(n => n.text);
+  expect(labels()).toContain('UAT');
+  expect(labels()).toContain(' · ' + name);
+  view.updateProps({ reader: false });
+  await nextTick();
+  expect(labels()).toContain(name);
+  expect(labels()).not.toContain('UAT');
+  view.unmount();
+});
 it.each(['create','project'])('pointer-opened %s editor restores focus even when Safari does not focus clicks',async(kind)=>{
   vi.stubGlobal('document',{activeElement:null,addEventListener(){},removeEventListener(){}});
   try {
@@ -201,5 +221,22 @@ it.each([
   expect(view.find('name-save').props.disabled).toBe(disabled);
   await (view.find('name-form').props.onSubmit as (e: unknown) => Promise<void>)({ preventDefault() {} });
   expect(save).toHaveBeenCalledTimes(disabled ? 0 : 1);
+  view.unmount();
+});
+
+it('offers both native pickers from one reader control', async () => {
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const view = mountView(ReadingSidebar, { open: false, reader: true }, createPinia());
+  for (const [name, options] of [
+    ['Open file', { multiple: true }],
+    ['Open folder', { directory: true, multiple: false }],
+  ] as const) {
+    view.find('reader-import').trigger('click');
+    await nextTick();
+    view.nodes().find(n => n.props.title === name)!.trigger('click');
+    await nextTick();
+    expect(open).toHaveBeenLastCalledWith(expect.objectContaining(options));
+    expect(view.find('reader-import').props['aria-expanded']).toBe(false);
+  }
   view.unmount();
 });

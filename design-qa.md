@@ -1,5 +1,73 @@
 # Velo transcript-first workspace QA
 
+## 2026-12-04 — Transcription progress
+
+**final result: passed** for the simulated layouts. The running desktop job stayed in its original app.
+
+Chrome rendered the Vue workspace at 1× with simulated progress events and production CSS. The 1280 × 850 previews show [Google Drive extraction](/private/tmp/velo-stable.ECXvBOR1/progress-preview/drive.png), [Metal transcription](/private/tmp/velo-stable.ECXvBOR1/progress-preview/metal.png) and [summary generation](/private/tmp/velo-stable.ECXvBOR1/progress-preview/ai.png). The [580 × 710 dark preview](/private/tmp/velo-stable.ECXvBOR1/progress-preview/compact.png) keeps the stage labels and cancel action visible.
+
+Moving bars indicate missing measurements. Each estimate covers the active phase only. The sample times and percentages are illustrative. Native cloud availability depends on OS metadata. The preview does not verify Windows behavior or the live job's processor.
+
+## 2026-12-04 — Reading sidebar
+
+**final result: passed** for the sidebar.
+
+Reference `/var/folders/z1/qtlck54s43x6gd29w8fq7sx40000gn/T/codex-clipboard-0c572e6e-26c7-47f9-940b-6111d47db551.png`. The requested scope covers the left column only. The existing summary card remains in place.
+
+Replaced the solid import button and adjacent folder icon with two labeled rows. Checked the blue outline icons, desktop shortcut, inset separators, search field, selected recording and bottom settings alignment against the reference. Kept the existing 280 CSS pixel sidebar width. Native title bar controls are outside the web preview.
+
+Chrome rendered the Vue fixture with production styles at 1×. Sidebar crops from the [1488 × 1024 light view](/private/tmp/velo-stable.ECXvBOR1/sidebar-preview/light-sidebar.png) and [1000 × 760 dark view](/private/tmp/velo-stable.ECXvBOR1/sidebar-preview/dark-sidebar.png) show both labels without clipping. The fixture uses sample data. Tests exercise both buttons with a mocked native dialog and verify Mac and Windows shortcut labels. The running transcription was left undisturbed.
+
+## 2026-12-04 — Inline model selection
+
+The model row now expands on the card and requests the configured provider's model list. Selecting a model saves the shared preference. The earlier screenshots below predate this interaction.
+
+The Vue test uses mocked IPC to check selection, duplicate names, a failed write, retry and status refresh. All 361 frontend tests passed. Live provider requests and native interaction were not exercised in this check.
+
+## 2026-12-04 — Single processing card
+
+**final result: passed** for the rendered layout.
+
+Reference `/var/folders/z1/qtlck54s43x6gd29w8fq7sx40000gn/T/codex-clipboard-11172c72-cefc-4496-a0b2-994063bd029c.png` is 1486 × 1059 including the window surround. Its CSS scale is unknown. I compared the interior proportions.
+
+The previous two choices now share one card with a mode switch and one start button. The sidebar again has separate file and folder buttons. The waveform, dividers, destination and action align with the reference. The button uses Velo blue. The compact layout reduces spacing and type size and keeps both choices readable.
+
+Chrome captures at 1× CSS scale
+
+- [Light, 1488 × 1024](/private/tmp/velo-stable.ECXvBOR1/setup-preview/light.png)
+- [Dark, 640 × 760](/private/tmp/velo-stable.ECXvBOR1/setup-preview/dark.png)
+
+The fixture renders the Vue reader with sample data and production CSS, mapping scoped selectors to the production IDs. Unit tests cover mode selection and starting work. The model row opens AI settings. These checks exclude native window chrome and live transcription or gateway processing.
+
+## 2026-12-04 — Split import controls and summary choices
+
+**final result: passed**
+
+The selected sidebar and two-card references are respectively
+`exec-6a7be797-1dd7-425c-a8f9-76b2b6c5dc6a.png` and
+`exec-534e0b00-30cc-4182-9495-88f54f54c731.png` under
+`/Users/emozerorise/.codex/generated_images/01a240a1-d85d-78c2-b9e4-e8dbe2f450b1/`.
+Both are 1486 × 1059 generated images with unknown CSS density. Compare
+proportions inside the window, excluding the black surround and traffic lights.
+
+Local evidence in `/private/tmp/velo-stable.ECXvBOR1/choice-preview/` shows
+the Vue workspace with a sample recording, no transcript and a remote provider.
+Chrome rendered component markup with production CSS at 1×. CSS viewport and
+PNG dimensions match for `light.png` (1488 × 1088) and `dark.png` (640 × 920).
+The first fixture used test-only scoped style IDs. Matching them to the bundled
+selectors restored the layout. The next comparison led to larger headings,
+a deliberate Thai line break and more space below the choices.
+
+In the final wide capture the pale split control stays within the existing
+280px sidebar. The two equal-width cards have aligned buttons and a legible
+destination below. The narrow capture stacks both actions and keeps the
+destination readable. Full-resolution inspection covered the controls and
+Thai marks without separate crops. No outstanding P0–P2 findings.
+
+Component tests exercise both start actions, opening the format editor and
+the existing-transcript state. These captures do not exercise native file
+dialogs, network requests or Windows rendering.
+
 ## 2026-10-22 — Sidebar branding (selected option 2)
 
 Result: **passed** for the changed macOS sidebar header and import controls.

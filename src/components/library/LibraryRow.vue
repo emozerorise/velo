@@ -1,10 +1,10 @@
 <template>
-  <div ref="row" class="rounded-xl border border-transparent" :class="active ? 'bg-accent/10 border-accent/20' : 'hover:bg-fg/5'" @keydown.esc="if (menu) { $event.stopPropagation(); close() }">
+  <div ref="row" class="record rounded-xl border border-transparent" :class="active ? 'active bg-accent/10 border-accent/20' : 'hover:bg-fg/5'" @keydown.esc="if (menu) { $event.stopPropagation(); close() }">
     <div class="flex items-center min-w-0">
-      <button class="flex gap-2 items-center min-w-0 flex-1 text-left px-2 py-2.5" :aria-current="active ? 'true' : undefined" :title="`${recordingName(item)}\n${item.path}`" @click="play">
+      <button class="entry flex gap-2 items-center min-w-0 flex-1 text-left px-2 py-2.5" :aria-current="active ? 'true' : undefined" :title="`${recordingName(item)}\n${item.path}`" @click="play">
         <Play v-if="active" class="w-4 h-4 text-accent shrink-0" /><FileAudio v-else class="w-4 h-4 text-fg/40 shrink-0" />
-        <span class="min-w-0"><span class="block truncate text-sm text-fg/90">{{ recordingName(item) }}</span>
-          <span class="block truncate text-xs text-fg/45 mt-0.5">{{ item.duration != null ? formatTime(item.duration) : '' }}<span v-if="item.display_name">{{ item.duration != null ? ' · ' : '' }}{{ baseName(item.path) }}</span></span>
+        <span class="min-w-0"><span class="name block truncate text-sm text-fg/90">{{ rowTitle }}</span>
+          <span class="info block truncate text-xs text-fg/45 mt-0.5">{{ item.duration != null ? formatTime(item.duration) : '' }}<span v-if="item.display_name || rowTitle !== filename">{{ item.duration != null ? ' · ' : '' }}{{ baseName(item.path) }}</span></span>
         </span>
       </button>
       <button ref="trigger" class="mr-1 rounded-lg p-2 text-fg/60 hover:bg-fg/10 hover:text-fg aria-expanded:bg-accent/15 aria-expanded:text-accent focus-visible:ring-2 focus-visible:ring-accent" :aria-label="`${t('library.actions')}: ${recordingName(item)}`" :aria-expanded="menu" :disabled="!library.writesEnabled" @click="menu=!menu"><Ellipsis class="w-4 h-4" /></button>
@@ -17,6 +17,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { Ellipsis, FileAudio, Play } from '@lucide/vue';
 import { baseName, type LibraryRecording } from '@/types/library';
+import { meetingTitle } from '@/utils/meetingReader';
 import { recordingName } from '@/utils/libraryView';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -24,7 +25,11 @@ import { playLibraryRecording } from '@/services/mediaIngestion';
 import { formatTime } from '@/utils/formatters';
 import { useI18n } from '@/composables/useI18n';
 import LibraryItemMenu from './LibraryItemMenu.vue';
-const props = defineProps<{item: LibraryRecording}>();
+const props = defineProps<{ item: LibraryRecording; reader?: boolean }>();
+const filename = computed(() => baseName(props.item.path));
+const rowTitle = computed(() =>
+  props.reader && !props.item.display_name ? meetingTitle(filename.value) : recordingName(props.item),
+);
 const library = useLibraryStore(), player = usePlayerStore(), { t } = useI18n();
 const menu = ref(false), trigger = ref<HTMLButtonElement>();
 const row = ref<HTMLElement>();

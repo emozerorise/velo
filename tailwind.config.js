@@ -22,16 +22,9 @@ export default {
         danger: 'rgb(var(--velo-danger) / <alpha-value>)',
       },
       fontFamily: {
-        sans: [
-          'var(--velo-font, "Noto Sans Thai Looped")',
-          '-apple-system',
-          'BlinkMacSystemFont',
-          '"Segoe UI"',
-          'Roboto',
-          'Helvetica',
-          'Arial',
-          'sans-serif',
-        ],
+        sans: ['var(--reader-font)'],
+        // Timecodes and numeric controls follow the chosen interface font.
+        mono: ['var(--reader-font)'],
       },
     },
   },
