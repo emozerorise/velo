@@ -1,3 +1,4 @@
+import { attributedRows, speakerNames } from '@/utils/speakers';
 import { defaults } from '@/utils/asr';
 import { choose, modeFor, type Profile } from '@/utils/asrProfile';
 import { stageClock, type Estimate } from '@/utils/stageTiming';
@@ -49,6 +50,16 @@ export const useTranscriptStore = defineStore('transcript', () => {
   });
   const isReadingMode = computed(() => workspace.mode === 'reading');
   const transcript = ref<Transcript | null>(null);
+  const reviewVoices = ref(false);
+  const speakerReview = ref<{ path: string; resume: boolean } | null>(null);
+  const speakerRows = computed(() => attributedRows(transcript.value,
+    index => translate('speakers.number', { index })));
+  const namedSpeakers = computed(() => speakerNames(transcript.value?.speakers));
+  function reviewSpeakers(resume = false) {
+    const path = currentPath();
+    if (path && !captionSource.value && path === transcript.value?.path)
+      speakerReview.value = { path, resume };
+  }
   const captionSource = ref<{ path: string; title: string } | null>(null);
   const engine = ref<TranscriptEngineStatus | null>(null);
   // Language and vocabulary live in the persisted settings: the terms an
@@ -144,6 +155,7 @@ export const useTranscriptStore = defineStore('transcript', () => {
       if (event.payload.path === currentPath()) {
         loadGeneration++;
         transcript.value = event.payload;
+        if (reviewVoices.value && !speakerReview.value?.resume) reviewSpeakers();
         if (event.payload.run) execution.value = event.payload.run.execution;
       }
       resetJob();
@@ -365,6 +377,8 @@ export const useTranscriptStore = defineStore('transcript', () => {
   async function loadForCurrentMedia() {
     const generation = ++loadGeneration;
     transcript.value = null;
+    reviewVoices.value = false;
+    speakerReview.value = null;
     clearTiming();
     execution.value = null;
     error.value = null;
@@ -494,6 +508,11 @@ export const useTranscriptStore = defineStore('transcript', () => {
     showVideo,
     showReading,
     transcript,
+    speakerRows,
+    reviewSpeakers,
+    namedSpeakers,
+    speakerReview,
+    reviewVoices,
     captionSource,
     engine,
     typhoon,

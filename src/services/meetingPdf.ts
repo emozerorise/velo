@@ -10,6 +10,7 @@ import logo from '../../src-tauri/icons/64x64.png?inline';
 export interface MeetingDocument {
   title: string;
   duration: string;
+  speakers?: string;
   date: string;
   warning: string;
   sections: SummarySection[];
@@ -62,6 +63,7 @@ function definition(doc: MeetingDocument): TDocumentDefinitions {
       margin: [0, 0, 0, 10],
     },
   ];
+  if (doc.speakers) content.push({ text: wrap(doc.speakers), margin: [0, 0, 0, 8] });
   if (doc.warning)
     content.push({ text: wrap(doc.warning), color: '#964500', margin: [0, 0, 0, 8] });
   for (const section of doc.sections) {

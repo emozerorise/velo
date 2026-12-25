@@ -212,7 +212,7 @@ impl<'a> Generation<'a> {
             check_cancel(self.cancel)?;
             let (system, user) = if reviewed {
                 (
-                    prompt::THAI_REVIEW_SYSTEM.to_owned(),
+                    format!("{}{}", prompt::THAI_REVIEW_SYSTEM, prompt::THAI_EDITOR),
                     format!(
                         "{evidence}\n{}",
                         prompt::THAI_REVIEW.replace("{draft}", &notes)
@@ -255,8 +255,11 @@ impl<'a> Generation<'a> {
             check_cancel(self.cancel)?;
             let article = Article::parse(&raw, evidence, labels, reviewed).ok_or_else(invalid)?;
             if reviewed {
-                return checked_answer(&article.markdown(), labels, false)
-                    .map_err(VeloError::Summary);
+                let markdown = article.markdown();
+                if needs_thai_review(&markdown, &self.input.segments, &self.input.vocabulary) {
+                    return Err(VeloError::Summary("summary_thai_review".into()));
+                }
+                return checked_answer(&markdown, labels, false).map_err(VeloError::Summary);
             }
             notes = article.notes();
         }
@@ -402,6 +405,29 @@ impl<'a> Generation<'a> {
                 answer
             };
             match checked_answer(&answer, labels, combine) {
+                Ok(answer)
+                    if self.input.settings.language == "th"
+                        && unexpected_script(
+                            &answer,
+                            &self.input.segments,
+                            &self.input.vocabulary,
+                        ) =>
+                {
+                    // Retry from evidence, not from the unsupported draft. Never strip
+                    // foreign words blindly or silently change a named assignment.
+                    if attempt == 0 {
+                        req.user.push_str("\nตรวจอีกครั้ง เขียนภาษาไทยล้วนยกเว้นชื่อเฉพาะและศัพท์เทคนิคตามต้นฉบับ ใช้ชื่อเฉพาะเมื่อเล่าว่าใครเสนอหรือถาม ให้รายงานงานที่ขอโดยไม่ระบุผู้รับงาน อย่าเดาชื่อทีม คัดลอกรหัสจากต้นฉบับเท่านั้น");
+                        if !gateway {
+                            req.user.push_str(prompt::THAI_CITATIONS);
+                        }
+                        if fits(&req) {
+                            continue;
+                        }
+                    }
+                    // The final pipeline discards affected lines and revalidates
+                    // the remaining citations before the atomic save.
+                    return Ok(answer);
+                }
                 Ok(answer) => return Ok(answer),
                 Err(_) if meeting_repair => {
                     if attempt == 0 {
@@ -412,7 +438,24 @@ impl<'a> Generation<'a> {
                     }
                     return Err(VeloError::Summary("live_meeting_invalid_sources".into()));
                 }
-                Err(reason) if !gateway => return Err(VeloError::Summary(reason)),
+                Err(reason) if !gateway => {
+                    if attempt == 0
+                        && self.input.settings.language == "th"
+                        && self.input.settings.format
+                            == crate::storage::settings_store::SummaryFormat::Custom
+                        && (reason.starts_with("unsupported citation")
+                            || reason.starts_with("a factual block has no source citation"))
+                    {
+                        req.user.push_str(
+                            "\nเขียนใหม่จากต้นฉบับ ตัดข้อความที่ไม่มีหลักฐานออก อย่าเดาผู้รับงานหรือสร้างรหัสใหม่",
+                        );
+                        req.user.push_str(prompt::THAI_CITATIONS);
+                        if fits(&req) {
+                            continue;
+                        }
+                    }
+                    return Err(VeloError::Summary(reason));
+                }
                 Err(_) if attempt == 0 => {
                     tracing::info!("retrying gateway citations on the same source");
                     req.user.push_str("\nRegenerate with exact source labels. Use only ## headings and one bullet per point, including tasks. End every bullet with its own copied supporting label. No uncited introduction, standalone captions or tables.");
@@ -426,6 +469,486 @@ impl<'a> Generation<'a> {
         Err(VeloError::Summary("summary_gateway_invalid_sources".into()))
     }
 }
+// A request or assent in a neighbouring turn is not a first-person commitment.
+// Check common named promises against their own citations, not the whole meeting.
+fn needs_thai_review(
+    answer: &str,
+    rows: &[crate::transcript::TranscriptSegment],
+    vocabulary: &str,
+) -> bool {
+    review_lines(answer, rows, vocabulary).1 > 0
+}
+
+fn unexpected_script(
+    answer: &str,
+    rows: &[crate::transcript::TranscriptSegment],
+    vocabulary: &str,
+) -> bool {
+    let unexpected = |c: char| matches!(c, 'Ѐ'..='ӿ' | '㐀'..='䶿' | '一'..='鿿' | '豈'..='﫿');
+    answer
+        .split(|c| !unexpected(c))
+        .filter(|word| !word.is_empty())
+        .any(|word| !vocabulary.contains(word) && !rows.iter().any(|row| row.text.contains(word)))
+}
+
+// Keep adjacent citations with their claim. Treat list items and table
+// rows atomically to preserve Markdown structure.
+fn claim_units(line: &str) -> Vec<&str> {
+    if line.contains('|')
+        || line.trim_start().starts_with(['#', '*', '-', '+'])
+        || line.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return vec![line];
+    }
+    let mut units = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find("[S") {
+        let mut tail = &rest[start..];
+        while let Some((id, next)) = tail.strip_prefix("[S").and_then(|s| s.split_once(']')) {
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+                break;
+            }
+            tail = next.trim_start();
+        }
+        if tail.len() == rest.len() - start {
+            break;
+        }
+        units.push(&rest[..rest.len() - tail.len()]);
+        rest = tail;
+    }
+    if !rest.is_empty() || units.is_empty() {
+        units.push(rest);
+    }
+    units
+}
+
+pub(super) fn review_lines(
+    markdown: &str,
+    rows: &[crate::transcript::TranscriptSegment],
+    vocabulary: &str,
+) -> (String, usize) {
+    // Limit corrections to phrases with enough context to disambiguate
+    // homophones. Bare words such as เสียง can be literal in other meetings.
+    let edited = markdown
+        .replace("รีวิซศูนย์", "ฉบับที่ 0")
+        .replace("รีวิซชัน", "ฉบับแก้ไข")
+        .replace("รีวิซใหม่", "ฉบับแก้ไขใหม่")
+        .replace("ทำรีวิซ", "ปรับปรุงฉบับ")
+        .replace(" —if ", " หาก ")
+        .replace("—if ", " หาก ")
+        .replace("ตาม position ที่กำหนด", "ตามตำแหน่งที่กำหนด")
+        .replace("แสดงเป็นดรอปดาวน์ให้เลือก", "แสดงเป็นรายการให้เลือก")
+        .replace("แสดงเป็นดรอปดาวน์", "แสดงเป็นรายการให้เลือก")
+        .replace("แสดงเป็น dropdown", "แสดงเป็นรายการให้เลือก")
+        .replace("เข้าโปรประเมิน", "เข้าสู่ขั้นตอนการประเมิน")
+        .replace("ประเมือนความเสียง", "ประเมินความเสี่ยง")
+        .replace("ประเมินความเสียง", "ประเมินความเสี่ยง")
+        .replace(
+            "ประเมินความเสี่ยงแสดงรายการเสียง",
+            "ประเมินความเสี่ยงแสดงรายการความเสี่ยง",
+        )
+        .replace("ให้ fix ", "ให้แก้ไข ")
+        .replace("ให้แก้ไข ระบบ", "ให้แก้ไขระบบ")
+        .replace("จะ Link กับ", "จะเชื่อมโยงกับ")
+        .replace("ทุก position ก่อน", "ทุกตำแหน่งก่อน");
+    let markdown = edited.as_str();
+    let names: BTreeSet<_> = rows
+        .iter()
+        .filter_map(|row| row.text.split_once(": "))
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("คุณ") || name.starts_with("พี่") || name.starts_with("น้อง"))
+        .collect();
+    let mut omitted = 0;
+    let mut kept = Vec::new();
+    for line in markdown.lines() {
+        let mut clean = String::new();
+        for unit in claim_units(line) {
+            if unexpected_script(unit, rows, vocabulary) || unsupported_claim(unit, rows, &names) {
+                omitted += 1;
+            } else {
+                clean.push_str(unit);
+            }
+        }
+        // Removing an opening claim can leave a dangling conjunction.
+        if !line.starts_with("และ") && clean.starts_with("และ") {
+            clean.drain(.."และ".len());
+        }
+        kept.push(clean.trim_end().to_string());
+    }
+    if omitted == 0 {
+        return (markdown.to_owned(), 0);
+    }
+    let mut has_body = false;
+    for line in kept.iter_mut().rev() {
+        if line.trim_start().starts_with('#') {
+            if !has_body {
+                line.clear();
+            }
+            has_body = false;
+        } else if !line.trim().is_empty() {
+            has_body = true;
+        }
+    }
+    (kept.join("\n").trim().to_owned(), omitted)
+}
+
+// A time mentioned in a request or a noisy fragment does not establish
+// completion. Require the timing and commitment together in a cited turn.
+fn unsupported_deadline(answer: &str, rows: &[crate::transcript::TranscriptSegment]) -> bool {
+    let plain = answer.replace(['*', ' '], "");
+    let markers = ["เสร็จ", "กำหนดส่ง", "ส่งมอบ", "แก้ให้เรียบร้อย"];
+    let scheduled_fix = plain.contains("แก้")
+        && !["ขอให้", "ฝากให้", "เสนอให้", "ยังไม่ยืนยัน"]
+            .iter()
+            .any(|cue| plain.contains(cue));
+    if !scheduled_fix && !markers.iter().any(|m| plain.contains(m)) {
+        return false;
+    }
+    let times = [
+        "คืนนี้",
+        "วันนี้",
+        "พรุ่งนี้",
+        "มะรืน",
+        "สัปดาห์นี้",
+        "สัปดาห์หน้า",
+        "อาทิตย์หน้า",
+        "เดือนนี้",
+        "เดือนหน้า",
+        "เย็นนี้",
+        "เช้านี้",
+        "บ่ายนี้",
+        "วันจันทร์",
+        "วันอังคาร",
+        "วันพุธ",
+        "วันพฤหัส",
+        "วันศุกร์",
+        "วันเสาร์",
+        "วันอาทิตย์",
+    ];
+    let dates = plain.match_indices("วันที่").filter_map(|(i, _)| {
+        let rest = &plain[i + "วันที่".len()..];
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        (digits > 0).then(|| &plain[i..i + "วันที่".len() + digits])
+    });
+    let unsupported = times
+        .into_iter()
+        .filter(|time| plain.contains(time))
+        .chain(dates)
+        .any(|time| {
+            !validation::note_labels(answer)
+                .iter()
+                .filter_map(|id| cited_row(id, rows))
+                .any(|row| {
+                    let words = row.text.replace(' ', "");
+                    if [
+                        "ไม่",
+                        "อาจ",
+                        "น่าจะ",
+                        "คาดว่า",
+                        "ลอง",
+                        "ขอให้",
+                        "ช่วย",
+                        "ฝาก",
+                        "ไหม",
+                        "มั้ย",
+                        "หรือเปล่า",
+                        "?",
+                        "ถ้า",
+                        "ตั้งใจ",
+                        "หวังว่า",
+                        "พยายาม",
+                    ]
+                    .iter()
+                    .any(|cue| words.contains(cue))
+                    {
+                        return false;
+                    }
+                    markers
+                        .iter()
+                        .filter(|m| plain.contains(**m))
+                        .any(|marker| {
+                            ["", "ภายใน", "ใน"].iter().any(|link| {
+                                words
+                                    .split_once(&format!("{marker}{link}{time}"))
+                                    .is_some_and(|(_, tail)| {
+                                        !tail.starts_with(|c: char| c.is_ascii_digit())
+                                    })
+                            })
+                        })
+                        || (plain.contains("เสร็จ")
+                            && ["จะทำให้เสร็จ", "จะแก้ให้เสร็จ"]
+                                .iter()
+                                .any(|verb| words.contains(&format!("{time}{verb}"))))
+                })
+        });
+    unsupported
+}
+
+// Mentioning or contacting a team is not evidence of membership. Match
+// the person and the affiliation in the same cited utterance.
+fn unsupported_affiliation(
+    answer: &str,
+    rows: &[crate::transcript::TranscriptSegment],
+    names: &BTreeSet<&str>,
+) -> bool {
+    let plain = answer.replace(['*', ' '], "");
+    for group in ["ทีม", "ฝ่าย", "แผนก"] {
+        for (index, _) in plain.match_indices(group) {
+            let prefix = &plain[..index];
+            let Some(person) = [
+                "สังกัดอยู่ใน",
+                "สังกัดอยู่",
+                "อยู่ใน",
+                "อยู่",
+                "สังกัด",
+                "มาจาก",
+                "จาก",
+                "เป็นสมาชิก",
+                "เป็นคนของ",
+                "เป็นคน",
+                "(",
+            ]
+            .iter()
+            .find_map(|cue| prefix.strip_suffix(cue)) else {
+                continue;
+            };
+            let known = names.iter().find(|name| {
+                person.ends_with(**name) || person.ends_with(name.trim_start_matches("คุณ"))
+            });
+            let title = ["คุณ", "พี่", "น้อง"].iter().any(|cue| {
+                person
+                    .rsplit_once(cue)
+                    .is_some_and(|(_, tail)| tail.chars().count() <= 20)
+            });
+            if known.is_none() && !title && !person.ends_with("ผู้พูด") {
+                continue;
+            }
+            let team = plain[index..]
+                .split(['(', ')', '[', ']', ',', '|', '。', ':', '–'])
+                .next()
+                .unwrap_or_default();
+            let supported = validation::note_labels(answer)
+                .iter()
+                .filter_map(|id| cited_row(id, rows))
+                .any(|row| {
+                    let (label, words) = row.text.split_once(": ").unwrap_or(("", &row.text));
+                    let words = words.replace(' ', "");
+                    let Some(name) = known else { return false };
+                    [*name, name.trim_start_matches("คุณ"), "ผม", "ดิฉัน", "ฉัน"]
+                        .iter()
+                        .any(|subject| {
+                            if matches!(*subject, "ผม" | "ดิฉัน" | "ฉัน") && label != *name
+                            {
+                                return false;
+                            }
+                            ["อยู่", "อยู่ใน", "สังกัด", "มาจาก", "เป็นสมาชิก"]
+                                .iter()
+                                .any(|verb| {
+                                    let key = format!("{subject}{verb}");
+                                    words.split_once(&key).is_some_and(|(_, rest)| {
+                                        let stated =
+                                            rest.trim_end_matches("ค่ะ").trim_end_matches("ครับ");
+                                        stated.len() > group.len()
+                                            && team.strip_prefix(stated).is_some_and(|tail| {
+                                                tail.is_empty()
+                                                    || ["แจ้ง", "เสนอ", "พบ", "และ", "ได้"]
+                                                        .iter()
+                                                        .any(|v| tail.starts_with(v))
+                                            })
+                                    })
+                                })
+                        })
+                });
+            if !supported {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn unsupported_claim(
+    answer: &str,
+    rows: &[crate::transcript::TranscriptSegment],
+    names: &BTreeSet<&str>,
+) -> bool {
+    if answer.contains("รหัสใหม่")
+        && validation::note_labels(answer)
+            .iter()
+            .filter_map(|id| cited_row(id, rows))
+            .any(|row| {
+                ["รหัสเดิม", "โค้ดเดิม", "ยังเป็นโค้ดนี้", "ยังเป็นรหัสนี้"]
+                    .iter()
+                    .any(|cue| row.text.contains(cue))
+            })
+    {
+        return true;
+    }
+    if unsupported_deadline(answer, rows) || unsupported_affiliation(answer, rows, names) {
+        return true;
+    }
+    // Do not expand a garbled Thai team name into an English affiliation.
+    for suffix in answer.split("ทีม").skip(1) {
+        let suffix = suffix.trim_start();
+        let candidate = suffix
+            .split_once('(')
+            .filter(|(prefix, _)| {
+                prefix.trim().chars().all(|c| ('ก'..='๛').contains(&c))
+                    && prefix.chars().count() <= 16
+            })
+            .map_or(suffix, |(_, alias)| alias);
+        let word = candidate
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .unwrap_or_default();
+        if word.len() >= 2
+            && !validation::note_labels(answer).is_empty()
+            && !validation::note_labels(answer)
+                .iter()
+                .filter_map(|id| cited_row(id, rows))
+                .any(|row| {
+                    row.text
+                        .to_ascii_lowercase()
+                        .contains(&word.to_ascii_lowercase())
+                })
+        {
+            return true;
+        }
+    }
+    answer.lines().any(|line| {
+        let plain = line.replace("**", "");
+        names.iter().any(|name| {
+            let bare = name
+                .strip_prefix("คุณ")
+                .filter(|n| !n.is_empty())
+                .unwrap_or(name);
+            plain.match_indices(bare).any(|(pos, _)| {
+                let tail = plain[pos + bare.len()..].trim_start();
+                let before = plain[..pos].trim_end().trim_end_matches("คุณ").trim_end();
+                if [
+                    "ขอให้",
+                    "มอบหมายให้",
+                    "ขอให้ทาง",
+                    "ฝากให้",
+                    "ขอให้ทางคุณ",
+                    "ฝาก",
+                    "ผู้รับผิดชอบ:",
+                ]
+                .iter()
+                .any(|cue| before.ends_with(cue))
+                {
+                    // A label identifies the speaker, never the addressee.
+                    return !validation::note_labels(tail)
+                        .iter()
+                        .filter_map(|id| cited_row(id, rows))
+                        .filter_map(|row| row.text.split_once(": "))
+                        .any(|(_, words)| words.contains(bare));
+                }
+                [
+                    "จะ",
+                    "รับผิดชอบ",
+                    "รับปาก",
+                    "ตอบรับว่าจะ",
+                    "ตกลงว่าจะ",
+                    "รับงาน",
+                    "รับดำเนินการ",
+                    "รับหน้าที่",
+                    "ตกลงรับ",
+                    "เป็นผู้รับผิดชอบ",
+                    "ได้รับมอบหมาย",
+                    "รับไป",
+                    "ต้องดำเนินการ",
+                ]
+                .iter()
+                .any(|v| tail.starts_with(v))
+                    && !cited_commitment(tail, name, rows)
+            })
+        })
+    })
+}
+
+fn cited_row<'a>(
+    id: &str,
+    rows: &'a [crate::transcript::TranscriptSegment],
+) -> Option<&'a crate::transcript::TranscriptSegment> {
+    rows.get(
+        id.strip_prefix('S')?
+            .parse::<usize>()
+            .ok()?
+            .checked_sub(1)?,
+    )
+}
+
+fn cited_commitment(tail: &str, name: &str, rows: &[crate::transcript::TranscriptSegment]) -> bool {
+    // A later claim in the same paragraph can have a different source.
+    let Some(start) = tail.find("[S") else {
+        return false;
+    };
+    let mut refs = &tail[start..];
+    while let Some((_, next)) = refs.strip_prefix("[S").and_then(|r| r.split_once(']')) {
+        refs = next.trim_start();
+    }
+    validation::note_labels(&tail[start..tail.len() - refs.len()])
+        .iter()
+        .any(|id| {
+            let Some(row) = cited_row(id, rows) else {
+                return false;
+            };
+            let Some((speaker, words)) = row.text.split_once(": ") else {
+                return false;
+            };
+            if let Some(action) = tail.strip_prefix("จะ") {
+                let action = action.trim_start().trim_start_matches("ไป");
+                if let Some(verb) = ["ส่ง", "แจ้ง", "แก้", "จัดทำ", "นัด", "เตรียม", "ประสาน", "ทดสอบ"]
+                    .iter()
+                    .find(|v| action.starts_with(**v))
+                {
+                    if !words.contains(verb) {
+                        return false;
+                    }
+                }
+            }
+            if tail.starts_with("จะแก้")
+                && (words.contains("แจ้ง") || words.contains("บอก"))
+                && !words.contains("ผมจะแก้")
+                && !words.contains("ฉันจะแก้")
+            {
+                return false;
+            }
+            (speaker == name
+                && [
+                    "ผมจะ",
+                    "ฉันจะ",
+                    "ดิฉันจะ",
+                    "เดี๋ยวผม",
+                    "เดี๋ยวฉัน",
+                    "เดี๋ยวแจ้ง",
+                    "เดี๋ยวจะ",
+                    "รับผิดชอบเอง",
+                    "รับปาก",
+                    "ตอบรับว่าจะ",
+                    "ตกลงว่าจะ",
+                ]
+                .iter()
+                .any(|cue| words.contains(cue))
+                && ![
+                    "ไม่รับ",
+                    "ไม่ได้รับปาก",
+                    "หรือเปล่า",
+                    "ไหม",
+                    "ถ้า",
+                    "อาจจะ",
+                    "ไม่แน่ใจ",
+                    "ไม่ใช่",
+                ]
+                .iter()
+                .any(|cue| words.contains(cue)))
+                || (words.contains(&format!("มอบหมายให้{name}"))
+                    && !words.contains("ไม่")
+                    && !words.contains("ไหม"))
+        })
+}
+
 fn outline(raw: &str, labels: &BTreeSet<String>) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Outline {
@@ -494,6 +1017,140 @@ fn fits(req: &transport::ChatRequest) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn thai_editor_distinguishes_risk_from_audio() {
+        assert_eq!(
+            review_lines(
+                "หน้าประเมินความเสี่ยงแสดงรายการเสียง [S000001] รายการเสียงที่บันทึก [S000002]",
+                &[],
+                ""
+            )
+            .0,
+            "หน้าประเมินความเสี่ยงแสดงรายการความเสี่ยง [S000001] รายการเสียงที่บันทึก [S000002]"
+        );
+    }
+
+    #[test]
+    fn thai_editor_requires_evidence_for_affiliations_and_commitments() {
+        let rows: Vec<crate::transcript::TranscriptSegment> =
+            serde_json::from_value(serde_json::json!([
+                {"start":0,"end":1,"text":"คุณมายด์: ทีมอะไรก็ไม่แน่ใจ ขอทดลองก่อน"},
+                {"start":1,"end":2,"text":"คุณมายด์: ประสานทีมทดสอบด้วยค่ะ"},
+                {"start":2,"end":3,"text":"คุณมายด์: ดิฉันอยู่ทีมทดสอบค่ะ"}
+            ]))
+            .unwrap();
+        for claim in [
+            "คุณมายด์อยู่ทีมทดสอบ [S000001]",
+            "คุณมายด์ตอบรับว่าจะดำเนินการดังกล่าว [S000001]",
+            "**คุณมายด์** (ทีมทดสอบ) [S000002]",
+            "พี่ต้นจากทีมทดสอบ [S000003]",
+            "คุณมายด์สังกัดฝ่ายทดสอบ [S000001]",
+        ] {
+            assert_eq!(review_lines(claim, &rows, "").1, 1, "{claim}");
+        }
+        for claim in [
+            "คุณมายด์อยู่ทีมทดสอบ [S000003]",
+            "คุณมายด์ขอให้ประสานทีมทดสอบ [S000002]",
+        ] {
+            assert_eq!(review_lines(claim, &rows, "").1, 0, "{claim}");
+        }
+    }
+
+    #[test]
+    fn thai_editor_prefers_prose_while_preserving_product_names() {
+        assert_eq!(
+            review_lines("รีวิซศูนย์ —if E-Location เปลี่ยนรหัส [S000001]", &[], "").0,
+            "ฉบับที่ 0 หาก E-Location เปลี่ยนรหัส [S000001]"
+        );
+    }
+
+    #[test]
+    fn a_new_version_need_not_mean_a_new_code() {
+        let rows: Vec<crate::transcript::TranscriptSegment> =
+            serde_json::from_value(serde_json::json!([
+                {"start":0,"end":1,"text":"ยังเป็นโค้ดนี้ แค่เป็นฉบับใหม่"}
+            ]))
+            .unwrap();
+        assert_eq!(
+            review_lines("สร้างรหัสใหม่ [S000001] และใช้ฉบับใหม่ [S000001]", &rows, ""),
+            ("ใช้ฉบับใหม่ [S000001]".into(), 1)
+        );
+    }
+
+    #[test]
+    fn thai_edits_keep_literal_audio_and_citations() {
+        assert_eq!(
+            review_lines("เสียงดัง ให้ fix ระบบประเมินความเสียง [S000001]", &[], ""),
+            ("เสียงดัง ให้แก้ไขระบบประเมินความเสี่ยง [S000001]".into(), 0)
+        );
+    }
+
+    #[test]
+    fn thai_deadline_requires_a_clear_cited_turn() {
+        let rows: Vec<crate::transcript::TranscriptSegment> =
+            serde_json::from_value(serde_json::json!([
+                {"start":0,"end":1,"text":"ผมจะบอกทีมก่อน คืนนี้จะแก้...เสร็จแล้วค่อยแจ้ง"},
+                {"start":1,"end":2,"text":"ผมยืนยันว่าจะทำให้เสร็จภายในคืนนี้"},
+                {"start":2,"end":3,"text":"น่าจะเสร็จคืนนี้"},
+                {"start":3,"end":4,"text":"ช่วยแก้ให้เสร็จคืนนี้ได้ไหม"}
+            ]))
+            .unwrap();
+        for id in [1, 3, 4] {
+            assert!(unsupported_deadline(
+                &format!("คืนนี้จะแก้ไขเสร็จ [S{id:06}]"),
+                &rows
+            ));
+        }
+        assert!(unsupported_deadline("จะแก้เรื่องบัญชีคืนนี้ [S000001]", &rows));
+        assert!(!unsupported_deadline("จะทำเสร็จคืนนี้ [S000002]", &rows));
+        assert!(unsupported_deadline("จะทำเสร็จวันที่ 15 [S000002]", &rows));
+        assert!(unsupported_deadline("จะทำเสร็จพรุ่งนี้ [S000002]", &rows));
+        assert!(!unsupported_deadline("ขอให้แจ้งทีมคืนนี้ [S000001]", &rows));
+        assert_eq!(
+            review_lines("เข้าโปรประเมิน [S000001] จะแก้เสร็จคืนนี้ [S000001]", &rows, ""),
+            ("เข้าสู่ขั้นตอนการประเมิน [S000001]".into(), 1)
+        );
+    }
+
+    #[test]
+    fn thai_review_rejects_stray_script_and_unconfirmed_ownership() {
+        let rows: Vec<crate::transcript::TranscriptSegment> =
+            serde_json::from_value(serde_json::json!([
+                {"start":0,"end":1,"text":"พี่ต้น: ช่วยส่งให้หน่อย"},
+                {"start":1,"end":2,"text":"คุณมายด์: โอเคค่ะ"},
+                {"start":2,"end":3,"text":"พี่ต้น: เดี๋ยวผมส่งเองครับ"},
+                {"start":3,"end":4,"text":"พี่ต้น: เดี๋ยวผมแจ้งทีมให้แก้ก่อนครับ"}
+            ]))
+            .unwrap();
+        let review = |s| needs_thai_review(s, &rows, "");
+        assert!(review("ต้องเข้าโปร评估ก่อน [S000001]"));
+        assert!(review("จึงรับ декаะ [S000001]"));
+        assert!(!unexpected_script("ข้อมูล Москва", &[], "Москва"));
+        assert!(review("**คุณมายด์**จะส่งไฟล์ [S000001] [S000002]"));
+        assert!(review("มายด์จะส่งไฟล์ [S000002]"));
+        assert!(review("คุณมายด์รับดำเนินการ [S000002]"));
+        assert!(review("พี่ต้นจะแก้เอง [S000004]"));
+        assert!(review("พี่ต้นจะส่งไฟล์ [S000004]"));
+        assert!(review("มีการขอให้คุณมายด์ส่งวิดีโอ [S000001]"));
+        assert!(!review("มีการขอให้ส่งวิดีโอ [S000001]"));
+        assert!(!review("พี่ต้นจะแจ้งทีม [S000004]"));
+        assert!(review("คุณมายด์อยู่ทีมทดสอบ (Security) [S000002]"));
+        assert_eq!(
+            review_lines(
+                "พี่ต้นขอให้ส่งไฟล์ [S000001]\nคุณมายด์รับดำเนินการ [S000002]\nเข้าโปร评估 [S000003]",
+                &rows,
+                ""
+            ),
+            ("พี่ต้นขอให้ส่งไฟล์ [S000001]".to_string(), 2)
+        );
+        assert_eq!(review_lines("พี่ต้นขอให้ส่งไฟล์ [S000001] คุณมายด์รับดำเนินการ [S000002] พี่ต้นจะส่งไฟล์ [S000003]\n## งาน\nเข้าโปร评估 [S000003]", &rows, ""), ("พี่ต้นขอให้ส่งไฟล์ [S000001] พี่ต้นจะส่งไฟล์ [S000003]".to_string(), 2));
+        assert!(review("พี่ต้นจะส่งไฟล์ [S000001]"));
+        assert!(review("พี่ต้นจะรับงาน [S000001] พี่ต้นกล่าวถึงไฟล์ [S000003]"));
+        assert!(!review("พี่ต้นจะส่งไฟล์ [S000003]"));
+        assert!(!review("พี่ต้นขอให้ส่งไฟล์ [S000001]"));
+        assert!(!needs_thai_review("ระบบ 中文", &rows, "中文"));
+    }
+
     #[test]
     fn outline_requires_thai_and_supplied_references() {
         let labels = BTreeSet::from(["S000001".to_string()]);
@@ -737,6 +1394,30 @@ mod recovery_tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn thai_custom_retries_bad_citations_without_accepting_a_guess() {
+        let model = Model::start(|_, i| {
+            Reply::complete(if i == 0 {
+                "ไม่มีรหัส"
+            } else {
+                "มีการเสนอให้ตรวจข้อมูล [S000001]"
+            })
+        });
+        let mut input = job(model.base.clone());
+        input.settings.language = "th".into();
+        input.settings.format = crate::storage::settings_store::SummaryFormat::Custom;
+        let cancel = AtomicBool::new(false);
+        let session = Generation::new(&input, &cancel);
+        let req = session.request("[S000001] ช่วยตรวจข้อมูลหน่อย", false, false);
+        assert!(req.user.ends_with(prompt::THAI_CITATIONS));
+        let result = session
+            .complete(req, &BTreeSet::from(["S000001".into()]), false, false, None)
+            .await
+            .unwrap();
+        assert!(result.contains("[S000001]"));
+        assert_eq!(model.requests.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]

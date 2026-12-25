@@ -161,6 +161,29 @@ describe("inline chat handlers", () => {
     view.unmount();
   });
 
+  it("keeps the speaker roster without repeating speaker credits when times are hidden", async () => {
+    useSettingsStore().settings.general.show_summary_timestamps = false;
+    useTranscriptStore().transcript = {
+      path: "/clip.wav", model: "cached", language: "th", prompt: "", created_at: 2,
+      speakers: {names: ["กานต์", "นิด"], groups: [0, 1], revision: 2001},
+      segments: [{ start: 10, end: 14, text: "ตรวจสอบ" }, { start: 15, end: 19, text: "ตกลง" }],
+    };
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "th",
+      markdown: "## ภาพรวม\nคุยเรื่องการตรวจสอบ [00:10]", created_at: 5,
+      source_segments: 2, source_created_at: 2001,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const names = () => view.nodes().map(n => n.text).filter(text => text.startsWith("Speakers in source"));
+    expect(names()).toEqual([]);
+    expect(view.find("speaker-names").text).toContain("กานต์");
+    useSummaryStore().summary!.source_created_at = 2;
+    await nextTick();
+    expect(names()).toEqual([]);
+    view.unmount();
+  });
+
   it("plays cited moments and attaches only the selected excerpt without sending the draft", async () => {
     Object.assign(window, {innerHeight:720});
     const player = usePlayerStore();

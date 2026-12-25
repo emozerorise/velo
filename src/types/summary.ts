@@ -35,7 +35,7 @@ export type SummaryStage = 'mapping' | 'reducing' | 'reviewing'
 
 /** Every step the one-click run passes through, in order. */
 export type ChainStage =
-  'checking' | 'extracting' | 'transcribing' | SummaryStage;
+  'checking' | 'extracting' | 'transcribing' | 'naming' | SummaryStage;
 
 export interface SummaryProgress {
   path: string;

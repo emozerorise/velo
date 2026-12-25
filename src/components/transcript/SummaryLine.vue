@@ -15,6 +15,7 @@
       @click="emit('seek', part.seconds)"
     >
       <Play class="w-2.5 h-2.5" aria-hidden="true" />
+      <span v-if="speakerByTime?.get(part.seconds)" class="font-sans">{{ speakerByTime.get(part.seconds) }} · </span>
       {{ part.label }}
     </button>
     <button
@@ -33,7 +34,7 @@
 
 <script setup lang="ts">
 import type { InlinePart } from '@/utils/summaryMarkdown';
-import { computed, ref } from 'vue';
+import { computed, ref, inject, type ComputedRef } from 'vue';
 import { Play } from '@lucide/vue';
 import { useI18n } from '@/composables/useI18n';
 
@@ -49,6 +50,7 @@ const prose = computed(() => {
       : part,
   );
 });
+const speakerByTime = inject<ComputedRef<Map<number, string>>>('speakerByTime');
 const expanded = ref(false);
 const previewCount = 1;
 const citations = computed(() => {

@@ -26,11 +26,17 @@ pub fn load_snapshot(
     summaries: &SummaryStore,
 ) -> ChatResult<(String, Transcript, Option<Summary>)> {
     let path = canonical_path(path)?;
-    let transcript = transcripts
+    let mut transcript = transcripts
         .load_canonical(&path)
         .filter(|t| t.segments.iter().any(|s| !s.text.trim().is_empty()))
         .ok_or_else(|| ChatFailure::new(ChatErrorCode::MissingTranscript))?;
-    let summary = summaries.load_canonical(&path);
+    let summary = summaries
+        .load_canonical(&path)
+        .filter(|s| match s.source_created_at {
+            Some(revision) => revision == transcript.revision(),
+            None => transcript.speakers.is_none(),
+        });
+    transcript.attribute();
     Ok((path, transcript, summary))
 }
 

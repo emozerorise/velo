@@ -1,5 +1,5 @@
 <template>
-  <header class="meeting-heading">
+  <header class="meeting-heading" :class="{ compact }">
     <h1 :title="filename">{{ title }}</h1>
     <div v-if="date || duration" class="metadata">
       <span v-if="date"><CalendarDays />{{ date }}</span>
@@ -10,7 +10,7 @@
 
 <script setup lang="ts">
 import { CalendarDays, Clock3 } from '@lucide/vue';
-defineProps<{ title: string; filename: string; date: string; duration: string }>();
+defineProps<{ title: string; filename: string; date: string; duration: string; compact?: boolean }>();
 </script>
 
 <style scoped>
@@ -44,13 +44,19 @@ h1 {
   color: rgb(var(--velo-fg)/.61);
 }
 svg { width: 14px; height: 14px; stroke-width: 1.8; }
+.compact { padding-block: 22px 12px; }
+.compact h1 {
+  font-size: clamp(22px, 2.25vw, 28px);
+  text-wrap: wrap;
+}
 @media (max-height: 800px) {
   .meeting-heading { padding-block: 14px; }
+  .compact { padding-block: 14px 8px; }
   h1 { font-size: 25px; }
 }
 @media (max-height: 650px) {
   .meeting-heading { padding-block: 10px; }
-  h1 { font-size: 20px; -webkit-line-clamp: 1; }
+  h1, .compact h1 { font-size: 20px; -webkit-line-clamp: 1; }
   .metadata { margin-top: 4px; font-size: 12px; }
 }
 @media (max-height: 510px) {

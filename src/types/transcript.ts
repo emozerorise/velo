@@ -5,6 +5,7 @@ export interface TranscriptSegment {
 }
 
 export interface Transcript {
+  speakers?: import('@/utils/speakers').Speakers;
   run?: {
     elapsed_ms: number;
     execution: TranscriptExecution | null;
@@ -31,7 +32,7 @@ export interface TranscriptDeviceEvent extends TranscriptExecution {
   path: string;
 }
 
-export type TranscriptStage = 'extracting' | 'transcribing';
+export type TranscriptStage = 'extracting' | 'transcribing' | 'naming';
 
 export interface CloudSource {
   provider: string | null;

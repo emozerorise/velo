@@ -27,6 +27,7 @@
         </div>
         <h2 class="text-xl font-semibold mt-4">{{ title }}</h2>
         <p class="text-slate-500">{{ [date, duration].filter(Boolean).join(' / ') }}</p>
+        <p v-if="speakers" class="text-slate-600">{{ speakers }}</p>
         <p v-if="warning" class="text-amber-800">{{ warning }}</p>
         <section v-for="(section, i) in sections" :key="i">
           <h3 v-if="section.title" :class="{ 'text-blue-700': section.kind === 'decisions' }">

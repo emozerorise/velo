@@ -1,4 +1,10 @@
 <template>
+  <SpeakerReview
+    v-if="store.speakerReview && store.transcript && store.speakerReview.path === source && store.transcript.path === source"
+    :key="source"
+    :source="store.transcript"
+    :resume="store.speakerReview.resume"
+  />
   <section
     v-show="store.isPanelOpen"
     class="workspace fixed inset-y-0 right-0 z-40 flex pointer-events-auto text-fg"
@@ -133,7 +139,7 @@
         :date="readerMode ? dateLabel : ''"
       />
       <TranscriptionDeviceStatus
-        v-if="!store.isRunning && !summaries.chained && (workspace.view === 'transcript' || (!readerMode && (summaries.hasSummary || !!store.captionSource)))"
+        v-if="!store.isRunning && !summaries.chained && (workspace.view === 'transcript' || (!readerMode && !summaryTab?.reselecting && (summaries.hasSummary || !!store.captionSource)))"
         :class="{ 'transcript-meta': reading && workspace.view === 'transcript' }"
       />
       <PlayerShelf
@@ -154,6 +160,7 @@
         :sections="article"
         :moments="moments"
         :warning="warning"
+        :speakers="!summaries.isStale && store.namedSpeakers.length ? t('speakers.roster') + ' · ' + store.namedSpeakers.join(', ') : ''"
         @close="pdfOpen = false"
       />
       <!-- Visibility changes must not discard reader search, scroll or drafts. -->
@@ -194,11 +201,11 @@
             @goto-transcript="workspace.view = 'transcript'"
           >
             <template #heading>
-              <MeetingHeading v-if="headingInArticle" v-bind="heading" />
+              <MeetingHeading v-if="headingInArticle" v-bind="heading" compact />
             </template>
             <template #default="{ scrollElement }">
               <div
-                v-if="!docked && workspace.chatVisible && historyContext"
+                v-if="!docked && !summaryTab?.reselecting && workspace.chatVisible && historyContext"
                 class="summary-history"
               >
                 <button
@@ -226,10 +233,10 @@
               <InlineChat
                 v-if="!docked"
                 v-show="
-                  workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource
+                  !summaryTab?.reselecting && workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource
                 "
                 :visible="
-                  workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource
+                  !summaryTab?.reselecting && workspace.chatVisible && !chatFolded && !!player.mediaInfo && !store.captionSource
                 "
                 :scroll-element="scrollElement"
                 :inline-only="workspace.chatInline"
@@ -276,6 +283,7 @@ import {
   PanelLeft,
   X,
 } from '@lucide/vue';
+import SpeakerReview from './SpeakerReview.vue';
 import MeetingHeading from './MeetingHeading.vue';
 import MeetingPdf from './MeetingPdf.vue';
 import type { TranscriptSegment } from '@/types/transcript';
@@ -386,13 +394,12 @@ const conversation = computed(
   () => docked.value && workspace.view === 'summary' && workspace.chatOpen && !workspace.chatInline,
 );
 const segments = computed(() =>
-  store.transcript?.path === source.value ? (store.transcript?.segments ?? []) : [],
+  store.transcript?.path === source.value ? store.speakerRows : [],
 );
 const parsed = computed(() =>
   groupSummarySections(summaries.summary?.markdown ?? '', segments.value),
 );
-const article = computed(() => {
-  const show = settings.settings.general.show_summary_timestamps;
+function buildArticle(show: boolean) {
   const sections = show
     ? parsed.value
     : groupSummarySections(
@@ -412,7 +419,8 @@ const article = computed(() => {
         },
       )
     : sections;
-});
+}
+const article = computed(() => buildArticle(!!settings.settings.general.show_summary_timestamps));
 const moments = computed(() =>
   readerMode.value && !store.captionSource && !summaries.isStale
     ? meetingMoments(parsed.value, segments.value)

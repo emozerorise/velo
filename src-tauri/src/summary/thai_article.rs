@@ -46,6 +46,12 @@ pub(super) fn schema(source: &str, labels: &BTreeSet<String>, reviewed: bool) ->
         "items":{"type":"string","enum":labels}});
     let sentence = json!({"type":"object","required":["sources","text"],"additionalProperties":false,
         "properties":{"sources":sources,"text":thai}});
+    // The overview is mandatory and can cite only four turns. Keep Latin
+    // identifiers in their individually sourced paragraphs, not the overview.
+    let mut overview = sentence.clone();
+    if reviewed {
+        overview["properties"]["text"]["pattern"] = json!("^[ก-๛0-9 .,()%/“”–-]+$");
+    }
     let sentences = json!({"type":"array","minItems":1,"items":sentence});
     // Ollama may order properties alphabetically. Pick the topic before
     // generating its paragraphs so the model can group related evidence.
@@ -56,7 +62,7 @@ pub(super) fn schema(source: &str, labels: &BTreeSet<String>, reviewed: bool) ->
                 "type":"object","required":["heading","sentences"],"additionalProperties":false,
                 "properties":{"heading":thai,"sentences":sentences}
             }},
-            "summary":sentence
+            "summary":overview
         }
     })
 }
@@ -79,6 +85,50 @@ fn prose(text: &str, known: &BTreeSet<String>) -> bool {
             .as_bytes()
             .windows(7)
             .any(|w| w[0] == b'S' && w[1..].iter().all(u8::is_ascii_digit))
+}
+
+// A quoted name or a vocative in the transcript is not a speaker label.
+// Limit this check to explicit speech attributions, not ordinary Thai nouns.
+fn attributed(text: &str, speakers: &BTreeMap<&str, &str>, ids: &[String]) -> bool {
+    const VERBS: &[&str] = &[
+        "เสนอ",
+        "ถาม",
+        "ระบุ",
+        "อธิบาย",
+        "รับปาก",
+        "ยืนยัน",
+        "แจ้ง",
+        "กล่าว",
+        "สรุป",
+        "ชี้แจง",
+        "ตอบ",
+        "แนะนำ",
+        "บอก",
+    ];
+    ["คุณ", "พี่", "น้อง"].iter().all(|title| {
+        text.match_indices(title).all(|(offset, _)| {
+            let rest = text[offset + title.len()..].trim_start();
+            if *title == "คุณ"
+                && ["ภาพ", "สมบัติ", "ค่า", "ประโยชน์", "ลักษณะ"]
+                    .iter()
+                    .any(|word| rest.starts_with(word))
+            {
+                return true;
+            }
+            let Some(end) = VERBS.iter().filter_map(|verb| rest.find(verb)).min() else {
+                return true;
+            };
+            let name = rest[..end].trim_end().trim_end_matches("ได้").trim_end();
+            if name.is_empty() || name.chars().count() > 30 || name.contains(char::is_whitespace) {
+                return true;
+            }
+            ids.iter().any(|id| {
+                speakers
+                    .get(id.as_str())
+                    .is_some_and(|label| *label == name || label.strip_prefix(title) == Some(name))
+            })
+        })
+    })
 }
 
 impl Sentence {
@@ -110,10 +160,20 @@ impl Article {
             .filter_map(|row| row.strip_prefix('[')?.split_once("] "))
             .map(|(id, row)| (id, terms(row).collect()))
             .collect();
+        let speakers: BTreeMap<_, _> = source
+            .lines()
+            .filter_map(|row| row.strip_prefix('[')?.split_once("] "))
+            .filter_map(|(id, row)| {
+                row.trim_start_matches('"')
+                    .split_once(": ")
+                    .map(|(name, _)| (id, name))
+            })
+            .collect();
         let supported = |s: &Sentence| {
             prose(&s.text, &known)
                 && (1..=4).contains(&s.sources.len())
                 && s.sources.iter().all(|id| labels.contains(id))
+                && attributed(&s.text, &speakers, &s.sources)
                 && terms(&s.text).all(|word| {
                     s.sources.iter().any(|id| {
                         row_terms
@@ -207,6 +267,48 @@ mod tests {
 
     fn paragraph(text: &str) -> serde_json::Value {
         json!({"sources":["S000001"],"text":text})
+    }
+
+    #[test]
+    fn a_mention_or_an_uncited_turn_does_not_identify_the_speaker() {
+        let source = "[S000001] \"นิด: แยกสองรายการไหมคะ\"\n[S000002] \"แจ้งพี่เอกด้วย\"";
+        let labels = BTreeSet::from(["S000001".into(), "S000002".into()]);
+        let raw = json!({"summary":paragraph("หารือการแยกรายการ"),
+        "sections":[{"heading":"การแสดงผล","sentences":[
+            paragraph("คุณนิดถามว่าจะแยกรายการหรือไม่"),
+            {"sources":["S000002"],"text":"พี่เอกรับปากว่าจะแก้ไข"},
+            {"sources":["S000002"],"text":"คุณนิดเสนอให้แก้ไข"},
+            paragraph("ตรวจคุณภาพข้อมูล")
+        ]}]})
+        .to_string();
+        let text = Article::parse(&raw, source, &labels, true)
+            .unwrap()
+            .markdown();
+        assert!(text.contains("คุณนิดถาม") && text.contains("คุณภาพข้อมูล"));
+        assert!(!text.contains("รับปาก") && !text.contains("คุณนิดเสนอ"));
+    }
+
+    #[test]
+    fn reviewed_overview_cannot_borrow_latin_terms_from_distant_turns() {
+        let source = "[S000001] นิด: ยังทดสอบไม่ได้\n[S000002] ต้องเลือก Process Line";
+        let labels = BTreeSet::from(["S000001".into(), "S000002".into()]);
+        let rules = schema(source, &labels, true);
+        let fields = &rules["properties"];
+        let overview = &fields["summary"]["properties"]["text"]["pattern"];
+        let body = &fields["sections"]["items"]["properties"]["sentences"]["items"]["properties"]
+            ["text"]["pattern"];
+        assert!(body.as_str().unwrap().contains("Process"));
+        assert_eq!(overview, "^[ก-๛0-9 .,()%/“”–-]+$");
+        let mut raw = json!({"summary":paragraph("ปัญหา Process Line"),
+            "sections":[{"heading":"การทดสอบ","sentences":[paragraph("คุณนิดแจ้งว่ายังทดสอบไม่ได้"),
+                {"sources":["S000002"],"text":"ต้องเลือก Process Line"}]}]});
+        assert!(Article::parse(&raw.to_string(), source, &labels, true).is_none());
+        raw["summary"] = paragraph("ยังทดสอบไม่ได้");
+        let text = Article::parse(&raw.to_string(), source, &labels, true)
+            .unwrap()
+            .markdown();
+        assert!(text.contains("คุณนิดแจ้งว่ายังทดสอบไม่ได้ [S000001]"));
+        assert!(text.contains("ต้องเลือก Process Line [S000002]"));
     }
 
     #[test]

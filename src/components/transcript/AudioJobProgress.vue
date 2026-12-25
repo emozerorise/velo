@@ -116,7 +116,7 @@ const rows = computed(() =>
   props.includeSummary ? phases : phases.slice(0, 2),
 );
 const active = computed(() => {
-  if (props.stage === "transcribing") return 1;
+  if (props.stage === "transcribing" || props.stage === "naming") return 1;
   if (!props.includeSummary || !props.stage || props.stage === "extracting")
     return 0;
   return 2;
@@ -127,6 +127,7 @@ const fraction = computed(() =>
 );
 const title = computed(() => {
   if (active.value === 2) return props.summaryLabel || t("job.summary");
+  if (props.stage === "naming") return t("speakers.naming");
   if (active.value === 1) return t("summary.transcribing");
   if (store.cloud)
     return t("job.reading", {
