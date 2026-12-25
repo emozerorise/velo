@@ -4,6 +4,7 @@ import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { invoke } from '@tauri-apps/api/core';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { nameMask } from '@/composables/useSummaryNames';
 import { summaryForCopy } from '@/utils/summaryMarkdown';
 import SummaryPromptEditor from '@/components/transcript/SummaryPromptEditor.vue';
 import { setLocale } from '@/composables/useI18n';
@@ -13,6 +14,24 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 describe('summary reading options', () => {
+  it('masks named speakers in Thai and English without changing the original or citations', () => {
+    const mask = nameMask(['นุ่น', 'พี่โน', 'Alex', 'Alex Kim'], i => 'Speaker ' + i);
+    expect(mask('คุณนุ่นทดสอบ [04:42] พี่โนจะแจ้ง ALEX KIM และ Alex')).toBe(
+      'Speaker 1 ทดสอบ [04:42] Speaker 2 จะแจ้ง Speaker 4 และ Speaker 3');
+    expect(mask('Alexandra')).toBe('Alexandra');
+  });
+  it('saves each speaker preference separately and preserves the last saved value on failure', async () => {
+    const store = useSettingsStore();
+    const speakerOption = { key: 'hide_copy_speakers', hidden: true } as const;
+    expect(await store.saveSummaryOptions({ speakerOption })).toBe(true);
+    expect(store.settings.general).toMatchObject({
+      hide_summary_speakers: false, hide_pdf_speakers: false, hide_copy_speakers: true,
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Disk full'));
+    expect(await store.saveSummaryOptions({ speakerOption: { ...speakerOption, hidden: false } })).toBe(false);
+    expect(store.settings.general.hide_copy_speakers).toBe(true);
+  });
   it('persists detail with format and instructions atomically, without calling a model', async () => {
     const store = useSettingsStore();
     expect(await store.saveSummaryOptions({format: 'meeting', meeting_detail: 'detailed', instructions: 'Keep the reasons'})).toBe(true);

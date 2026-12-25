@@ -27,23 +27,34 @@ describe('source-aware summary navigation', () => {
     const store = useSummaryStore();
     store.summary = {
       path, model: 'saved-model', language: 'th', created_at: 3, source_created_at: 2,
-      source_segments: 2, markdown: 'Summary',
+      source_segments: 2, markdown: 'คุณมายด์เสนอแนวทาง\n\nข้อความกลาง',
     };
     const view = mountView(SummaryTab, { reading: true, moments: [], tools: false }, pinia);
     expect(view.find('summary-author').text).toBe('saved-model');
-    expect(view.find('speaker-names').text).toBe('มายด์');
+    expect(view.find('speaker-name-0').text).toBe('มายด์');
+    const highlighted = () => view.nodes().find(n => n.text === 'คุณมายด์');
+    expect(highlighted()?.props['data-speaker-tone']).toBe(0);
+    view.find('speaker-filter-0').trigger('click');
+    await nextTick();
+    expect(view.find('speaker-filter-0').props['aria-pressed']).toBe(true);
+    expect(highlighted()).toBeDefined();
+    expect(view.nodes().some(n => n.text === 'ข้อความกลาง')).toBe(false);
+    view.find('all-speakers').trigger('click');
+    await nextTick();
+    expect(view.nodes().some(n => n.text === 'ข้อความกลาง')).toBe(true);
     expect(transcripts.speakerReview).toBeNull();
     expect(() => view.find('refresh-stale')).toThrow();
     transcripts.transcript.speakers!.revision++;
     await nextTick();
     expect(view.find('refresh-stale')).toBeTruthy();
-    expect(view.find('speaker-names').text).toBe('มายด์');
+    expect(highlighted()).toBeUndefined();
+    expect(view.find('speaker-name-0').text).toBe('มายด์');
     view.find('edit-speakers').trigger('click');
     expect(transcripts.speakerReview).toEqual({ path, resume: false });
     transcripts.speakerReview = null;
     store.summary = null;
     await nextTick();
-    expect(view.find('speaker-names').text).toBe('มายด์');
+    expect(view.find('speaker-name-0').text).toBe('มายด์');
     transcripts.transcript.path = '/different.aac';
     await nextTick();
     expect(() => view.find('speaker-names')).toThrow();

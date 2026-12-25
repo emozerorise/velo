@@ -1,8 +1,23 @@
 <template>
   <div class="summary-body reading-text space-y-4 text-fg/80 select-text">
     <template v-for="(node, index) in nodes" :key="index">
+      <div
+        v-if="points && (node.type === 'paragraph' || node.type === 'bullet') && (node.speaker || (showTimestamps && node.parts.some(p => p.type === 'stamp')))"
+        class="reading-point"
+      >
+        <div class="point-header">
+          <span v-if="node.speaker" class="point-speaker">
+            <SpeakerText :text="node.speaker" />
+          </span>
+          <SummaryLine
+            v-if="showTimestamps" :parts="node.parts.filter(p => p.type === 'stamp')"
+            show-timestamps citations-only @seek="emit('seek', $event)"
+          />
+        </div>
+        <SummaryLine :parts="node.parts" @seek="emit('seek', $event)" />
+      </div>
       <p
-        v-if="article && (node.type === 'paragraph' || (node.type === 'bullet' && !node.depth))"
+        v-else-if="article && (node.type === 'paragraph' || (node.type === 'bullet' && !node.depth))"
         class="work-row"
       >
         <SummaryLine
@@ -53,7 +68,7 @@
             :is="`h${Math.min(3 + node.depth, 6)}`"
             v-if="node.type === 'subheading'"
             class="font-semibold text-fg/90"
-            >{{ node.text }}</component
+            ><SpeakerText :text="node.text" /></component
           >
           <div
             v-else-if="node.type === 'table'"
@@ -65,10 +80,11 @@
                   <th
                     v-for="(header, col) in node.headers"
                     :key="col"
+                    :class="{ 'task-column': col === taskColumn(node.headers) }"
                     scope="col"
                     class="px-3 py-2 font-semibold"
                   >
-                    {{ header.replace(/\*\*/g, '') }}
+                    <SpeakerText :text="header.replace(/\*\*/g, '')" />
                   </th>
                 </tr>
               </thead>
@@ -105,7 +121,9 @@
 </template>
 
 <script setup lang="ts">
+import SpeakerText from './SpeakerText.vue';
 import { CalendarDays } from '@lucide/vue';
+import { taskColumn } from '@/utils/summaryReading';
 import { prose } from '@/utils/meetingReader';
 import SummaryLine from './SummaryLine.vue';
 import type { SummarySection } from '@/utils/summaryMarkdown';
@@ -116,6 +134,7 @@ withDefaults(
     nodes: SummarySection['nodes'];
     showTimestamps?: boolean;
     article?: boolean;
+    points?: boolean;
   }>(),
   {
     showTimestamps: false,
@@ -135,6 +154,35 @@ function isTaskTable(headers: string[]) {
 }
 </script>
 <style scoped>
+.summary-body > .reading-point {
+  margin-block: 16px;
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid rgb(var(--velo-fg) / .12);
+}
+.point-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 3px;
+  font-size: 14px;
+}
+.point-speaker :deep(.speaker-mention) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+}
+.point-speaker :deep(.speaker-mention)::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.point-header :deep(.select-none) { margin-top: 0; }
+.point-header :deep(button) { cursor: pointer; }
+
 .tasks {
   container-type: inline-size;
 }

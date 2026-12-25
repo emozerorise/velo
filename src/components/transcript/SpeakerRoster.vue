@@ -4,8 +4,24 @@
       <Users class="size-4 shrink-0" aria-hidden="true" />
       {{ t('speakers.roster') }}
     </span>
-    <span data-testid="speaker-names" class="min-w-0 text-fg [overflow-wrap:anywhere]">
-      {{ names.length ? names.join(', ') : t('speakers.unnamed') }}
+    <span data-testid="speaker-names" class="flex flex-wrap items-center gap-1.5 min-w-0 [overflow-wrap:anywhere]">
+      <button
+        v-if="filterable && names.length" type="button" data-testid="all-speakers"
+        class="rounded-full px-2.5 py-0.5 hover:bg-fg/10 aria-pressed:bg-fg/10 aria-pressed:text-fg"
+        :aria-pressed="!selected" @click="$emit('filter', null)">{{ t('speakers.all') }}</button>
+      <component
+        :is="filterable ? 'button' : 'span'"
+        v-for="(speaker, index) in names" :key="index" :data-speaker-tone="speaker.tone"
+        :type="filterable ? 'button' : undefined"
+        :aria-pressed="filterable ? selected === speaker.name : undefined"
+        :title="filterable ? t('speakers.filterMentions', { name: speaker.name }) : undefined"
+        :data-testid="`speaker-filter-${index}`"
+        class="speaker-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold"
+        @click="filterable && $emit('filter', selected === speaker.name ? null : speaker.name)">
+        <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-current" />
+        <bdi :data-testid="`speaker-name-${index}`">{{ speaker.name }}</bdi>
+      </component>
+      <template v-if="!names.length">{{ t('speakers.unnamed') }}</template>
     </span>
     <button
       type="button" data-testid="edit-speakers" :disabled="disabled"
@@ -21,7 +37,17 @@
 import { Pencil, Users } from '@lucide/vue';
 import { useI18n } from '@/composables/useI18n';
 
-defineProps<{ names: string[]; disabled: boolean }>();
-defineEmits<{ edit: [] }>();
+defineProps<{ names: { name: string; tone: number }[]; disabled: boolean; filterable?: boolean; selected?: string | null }>();
+defineEmits<{ edit: []; filter: [name: string | null] }>();
 const { t } = useI18n();
 </script>
+
+<style scoped>
+.speaker-chip {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+button.speaker-chip:hover, .speaker-chip[aria-pressed=true] {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+.speaker-chip[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
+</style>

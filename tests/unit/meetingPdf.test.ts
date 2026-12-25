@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
-import { saveMeetingPdf, renderMeetingPdf } from '@/services/meetingPdf';
+import { pdfTimeline, saveMeetingPdf, renderMeetingPdf } from '@/services/meetingPdf';
 import { groupSummarySections } from '@/utils/summaryMarkdown';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
@@ -40,4 +40,26 @@ it('writes real PDF bytes with a local Thai font and supports long meetings', as
       .toString('latin1')
       .match(/\/Type \/Page\b/g)?.length,
   ).toBeGreaterThan(1);
+});
+
+it('groups only consecutive identical PDF entries without changing playback references', () => {
+  const moments = [7, 13, 17, 25, 3599, 3602].map((start) => ({
+    start,
+    title: start === 25 ? 'ผู้พูด 2' : 'ผู้พูด 1',
+    text: String(start),
+  }));
+  expect(pdfTimeline(moments).map((row) => row.time)).toEqual([
+    '00:07–00:17',
+    '00:25',
+    '59:59–01:00:02',
+  ]);
+  expect(moments).toHaveLength(6);
+  expect(pdfTimeline([])).toEqual([]);
+});
+
+it('saves the preview buffer unchanged', async () => {
+  const bytes = await renderMeetingPdf(doc);
+  vi.mocked(save).mockResolvedValueOnce('/preview.pdf');
+  expect(await saveMeetingPdf(doc, bytes)).toBe('saved');
+  expect(vi.mocked(writeFile).mock.calls.at(-1)?.[1]).toBe(bytes);
 });

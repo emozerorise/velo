@@ -121,7 +121,7 @@
             <button
               ref="copyTrigger"
               @keydown.shift.tab="dismissTools"
-              @click="copy(displayMarkdown)"
+              @click="copy(copyMarkdown)"
             >
               <Check v-if="copied" class="w-3.5 h-3.5 text-success" />
               <Copy v-else class="w-3.5 h-3.5" />
@@ -160,6 +160,21 @@
               <Minimize2 v-if="expanded" class="w-3.5 h-3.5" />
               <Maximize2 v-else class="w-3.5 h-3.5" />
               {{ expanded ? t('summary.collapse') : t('summary.expand') }}
+            </button>
+            <button
+              v-for="option in nameOptions"
+              :key="option.key"
+              type="button"
+              role="switch"
+              :data-testid="option.key"
+              :aria-checked="option.checked"
+              :disabled="settings.summaryOptionsSaving"
+              @click="toggleNames(option.key)"
+              @keydown.space.stop.prevent="toggleNames(option.key)"
+            >
+              <Users class="size-3.5" aria-hidden="true" />
+              {{ t(option.label) }}
+              <span class="name-switch" aria-hidden="true" />
             </button>
             <button
               :aria-pressed="showTimestamps"
@@ -246,8 +261,9 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
             <div v-if="store.summary?.path === sourcePath" class="summary-context">
               <div class="summary-byline">
                 <SpeakerRoster
-                  v-if="canReviewSpeakers" :names="transcripts.namedSpeakers"
-                  :disabled="clearBusy" @edit="transcripts.reviewSpeakers()" />
+                  v-if="canReviewSpeakers && !hidden" :names="roster"
+                  :filterable="!store.isStale" :selected="selectedSpeaker" :disabled="clearBusy"
+                  @filter="selectedSpeaker = $event" @edit="transcripts.reviewSpeakers()" />
                 <div v-if="store.summary?.model" class="flex min-w-0 items-center gap-2 text-[13px] text-fg/70">
                   <Sparkles class="size-4 shrink-0 text-accent" aria-hidden="true" />
                   <span class="shrink-0">{{ t('summary.createdBy') }}</span>
@@ -271,6 +287,9 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                 </button>
               </div>
             </div>
+            <p v-if="selectedSpeaker && !sections.length" role="status" class="py-6 text-sm text-fg/70">
+              {{ t('speakers.noMentions') }}
+            </p>
             <template
               v-for="(section, index) in sections"
               :key="`${store.summary?.created_at}-${index}`"
@@ -292,7 +311,7 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                     class="w-4 h-4 text-fg/45 shrink-0"
                     aria-hidden="true"
                   />
-                  <span class="flex-1">{{ section.title }}</span>
+                  <span class="flex-1"><SpeakerText :text="section.title ?? ''" /></span>
                   <span
                     class="text-[11px] font-normal text-fg/45 group-open:hidden"
                     >{{ t('summary.showDetails') }}</span
@@ -334,10 +353,11 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                     "
                     aria-hidden="true"
                   />
-                  {{ section.title }}
+                  <SpeakerText :text="section.title ?? ''" />
                 </h3>
                 <SummarySectionBody
-                  :article="!!moments && savedFormat !== 'custom'"
+                  :points="!!article && section.kind !== 'actions'"
+                  :article="!!moments && section.kind !== 'actions' && savedFormat !== 'custom'"
                   :nodes="section.nodes"
                   :show-timestamps="canSeek"
                   @seek="seek"
@@ -345,7 +365,7 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
               </section>
             </template>
             <MeetingTimeline
-              v-if="moments"
+              v-if="moments && !selectedSpeaker"
               :key="store.summary?.path"
               :moments="moments"
               @ask="emit('ask', $event)"
@@ -425,7 +445,7 @@ type="button" data-testid="back-to-summary"
             </p>
             <SpeakerRoster
               v-if="reuse && canReviewSpeakers && transcripts.namedSpeakers.length"
-              class="pb-2" :names="transcripts.namedSpeakers" :disabled="clearBusy"
+              class="pb-2" :names="roster" :disabled="clearBusy"
               @edit="transcripts.reviewSpeakers()" />
             <label class="review-row">
               <Users aria-hidden="true" />
@@ -566,6 +586,7 @@ type="button" data-testid="back-to-summary"
 </template>
 
 <script setup lang="ts">
+import SpeakerText from './SpeakerText.vue';
 import { Circle, Cloud, Server, Users } from '@lucide/vue';
 import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
 import { computed, ref, watch, nextTick, provide } from 'vue';
@@ -598,6 +619,9 @@ import {
 } from '@lucide/vue';
 import { summaryService } from '@/services/summaryService';
 import SummarySectionBody from './SummarySectionBody.vue';
+import { useSummaryNames } from '@/composables/useSummaryNames';
+import { readingSections } from '@/utils/summaryReading';
+import { speakerHighlights, speakerMatcher, speakerRoster } from '@/utils/speakerHighlights';
 import SpeakerRoster from './SpeakerRoster.vue';
 import SummaryModelPicker from './SummaryModelPicker.vue';
 import SummaryPromptEditor from './SummaryPromptEditor.vue';
@@ -648,18 +672,20 @@ watch(() => store.isRunning, async (running) => {
   if (scrollElement.value) scrollElement.value.scrollTop = 0;
 });
 const transcripts = useTranscriptStore();
-provide('speakerByTime', computed(() => {
+const { hidden, markdown } = useSummaryNames();
+const speakerByTime = computed(() => {
   const transcript = transcripts.transcript;
   const speakers = transcript?.speakers;
   const labels = new Map<number, string>();
-  if (!transcript || !speakers || store.isStale || transcript.path !== store.summary?.path) return labels;
+  if (hidden.value || !transcript || !speakers || store.isStale || transcript.path !== store.summary?.path) return labels;
   transcript.segments.forEach((row, i) => {
     const id = speakers.groups[i];
     const name = id == null ? '' : speakers.names[id];
     if (name) labels.set(row.start, name);
   });
   return labels;
-}));
+});
+provide('speakerByTime', speakerByTime);
 const settings = useSettingsStore();
 const player = usePlayerStore();
 const { t } = useI18n();
@@ -679,6 +705,15 @@ const sourcePath = computed(() => transcripts.captionSource?.path ?? player.medi
 const library = useLibraryStore();
 const canReviewSpeakers = computed(() => transcripts.hasTranscript && !transcripts.captionSource &&
   transcripts.transcript?.path === sourcePath.value);
+const roster = computed(() => speakerRoster(transcripts.transcript?.speakers));
+const selectedSpeaker = ref<string | null>(null);
+watch([sourcePath, hidden, () => store.summary, () => store.isStale, canReviewSpeakers, roster], () => {
+  selectedSpeaker.value = null;
+});
+provide(speakerHighlights, computed(() => speakerMatcher(
+  !hidden.value && canReviewSpeakers.value && !store.isStale && store.summary?.path === sourcePath.value
+    ? roster.value : [],
+)));
 const recording = computed(() => library.snapshot.recordings.find(r => r.path === sourcePath.value));
 function dismissTools(event?: Event) {
   if (!props.tools || store.discarding) return;
@@ -797,6 +832,17 @@ const optionsError = ref('');
 const showTimestamps = computed(
   () => settings.settings.general.show_summary_timestamps === true,
 );
+const nameOptions = computed(() => [
+  { key: 'hide_summary_speakers', label: 'speakers.showNames', checked: !hidden.value },
+  { key: 'hide_pdf_speakers', label: 'speakers.hidePdf', checked: !!settings.settings.general.hide_pdf_speakers },
+  { key: 'hide_copy_speakers', label: 'speakers.hideCopy', checked: !!settings.settings.general.hide_copy_speakers },
+] as const);
+async function toggleNames(key: typeof nameOptions.value[number]['key']) {
+  if (settings.summaryOptionsSaving) return;
+  optionsError.value = '';
+  const speakerOption = { key, hidden: !settings.settings.general[key] };
+  if (!await settings.saveSummaryOptions({ speakerOption })) optionsError.value = t('summary.optionsSaveError');
+}
 async function toggleTimestamps() {
   if (settings.summaryOptionsSaving) return;
   optionsError.value = '';
@@ -838,19 +884,26 @@ const displayError = computed(() => {
   if (error.includes('ended before completion')) return t('summary.incomplete');
   return error;
 });
-defineExpose({ copySummary: () => copy(displayMarkdown.value), copied, reselecting });
+defineExpose({ copySummary: () => copy(copyMarkdown.value), copied, reselecting });
 const savedFormat = computed(() => store.summary?.format ?? 'meeting');
 const savedDetail = computed(() => store.summary?.meeting_detail ?? 'standard');
 const displayMarkdown = computed(() => summaryForCopy(
-  store.summary?.markdown ?? '', showTimestamps.value,
+  markdown(hidden.value), showTimestamps.value,
 ));
-const sections = computed(() =>
+const copyMarkdown = computed(() => summaryForCopy(
+  markdown(!!settings.settings.general.hide_copy_speakers), showTimestamps.value,
+));
+const sections = computed(() => readingSections(
   props.article ?? groupSummarySections(
     displayMarkdown.value,
     transcripts.transcript?.path === store.summary?.path
       ? transcripts.transcript?.segments ?? [] : [],
   ),
-);
+  roster.value.map(s => s.name), selectedSpeaker.value,
+  { title: t('meeting.followUp'), headers: [t('reader.task'), t('reader.owner'), t('reader.due')], unknown: t('speakers.unknown') },
+  canSeek.value,
+  props.article && canReviewSpeakers.value && store.summary?.path === sourcePath.value && speakerByTime.value.size ? speakerByTime.value : undefined,
+));
 function sectionIcon(kind: SummarySection['kind']) {
   return {
     overview: AlignLeft,
@@ -1234,6 +1287,23 @@ summary::-webkit-details-marker {
   inset: 0;
   z-index: 11;
 }
+.name-switch {
+  margin-inline-start: auto;
+  padding: 3px;
+  width: 32px;
+  border-radius: 999px;
+  background: rgb(var(--velo-fg)/.32);
+}
+.name-switch::after {
+  content: '';
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+[aria-checked=true] .name-switch { background: rgb(var(--velo-accent)); }
+[aria-checked=true] .name-switch::after { transform: translateX(13px); }
 .article .tools-popup {
   position: fixed;
   z-index: 12;
@@ -1308,4 +1378,9 @@ summary::-webkit-details-marker {
 .article .summary-card :deep(.summary-body .select-none svg){fill:currentColor;stroke-width:1}
 .article .summary-card :deep(strong){font-weight:610;color:rgb(var(--velo-fg))}
 .article .summary-reading>div>[data-kind=decisions]{margin:19px 0 22px}
+.summary-card[data-kind=actions] :deep(table) { table-layout: fixed; overflow-wrap: anywhere; }
+.summary-card[data-kind=actions] :deep(td) { min-width: 0; }
+.summary-card[data-kind=actions] :deep(th.task-column) { width: 52%; }
+.summary-card[data-kind=actions] :deep(th) { font-size: 13px; }
+.summary-card[data-kind=actions] :deep(td) { padding-block: 12px; }
 </style>

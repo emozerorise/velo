@@ -3,6 +3,7 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
 import { translate as t } from '@/composables/useI18n';
 import { formatTime } from '@/utils/formatters';
+import { taskColumn } from '@/utils/summaryReading';
 import { pdfName, type Moment } from '@/utils/meetingReader';
 import type { SummarySection, InlinePart } from '@/utils/summaryMarkdown';
 import logo from '../../src-tauri/icons/64x64.png?inline';
@@ -15,6 +16,21 @@ export interface MeetingDocument {
   warning: string;
   sections: SummarySection[];
   moments: Moment[];
+}
+
+// Keep individual citations for playback. PDF ranges span the first and last
+// consecutive references to the same summary text.
+export function pdfTimeline(moments: Moment[]) {
+  const rows: { start: number; title: string; time: string }[] = [];
+  for (const { start, title } of moments) {
+    const last = rows.at(-1);
+    if (last && last.title === title) {
+      last.time = formatTime(last.start) + '–' + formatTime(start);
+    } else {
+      rows.push({ start, title, time: formatTime(start) });
+    }
+  }
+  return rows;
 }
 
 const color = '#175dc8';
@@ -89,8 +105,10 @@ function definition(doc: MeetingDocument): TDocumentDefinitions {
           })),
           ...node.rows.map((row) => row.map(rich)),
         ];
+        const task = section.kind === 'actions' ? taskColumn(node.headers) : -1;
+        const widths = node.headers.map((_, index) => index === task ? '52%' : '*');
         content.push({
-          table: { headerRows: 1, widths: node.headers.map(() => '*'), body },
+          table: { headerRows: 1, widths, body },
           layout: {
             vLineWidth: () => 0,
             hLineWidth: () => 0.6,
@@ -118,10 +136,13 @@ function definition(doc: MeetingDocument): TDocumentDefinitions {
       fontSize: 15,
       margin: [0, 15, 0, 7],
     });
-    for (const m of doc.moments)
+    const rows = pdfTimeline(doc.moments);
+    const timeWidth = Math.max(62, ...rows.map(row => row.time.length * 6 + 10));
+    for (const m of rows)
       content.push({
+        unbreakable: true,
         columns: [
-          { text: formatTime(m.start), width: 62, color, bold: true, fontSize: 10 },
+          { text: m.time, width: timeWidth, noWrap: true, color, bold: true, fontSize: 10 },
           { text: wrap(m.title), width: '*', fontSize: 11 },
         ],
         margin: [0, 0, 0, 7],
@@ -169,14 +190,14 @@ export async function renderMeetingPdf(doc: MeetingDocument): Promise<Uint8Array
   }));
   return new Uint8Array(await pdf.createPdf(definition(doc)).getBuffer());
 }
-export async function saveMeetingPdf(doc: MeetingDocument) {
+export async function saveMeetingPdf(doc: MeetingDocument, previewBytes?: Uint8Array) {
   const path = await save({
     defaultPath: pdfName(doc.title),
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
   });
   if (!path) return 'cancel';
   if (!/\.pdf$/i.test(path)) return 'invalid';
-  const bytes = await renderMeetingPdf(doc);
+  const bytes = previewBytes ?? await renderMeetingPdf(doc);
   await writeFile(path, bytes);
   return 'saved';
 }

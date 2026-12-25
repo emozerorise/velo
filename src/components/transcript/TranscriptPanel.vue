@@ -146,7 +146,7 @@
         v-if="!store.captionSource"
         :video-element="videoElement"
         :meeting="readerMode"
-        :segments="segments"
+        :segments="screenSegments"
         :moments="moments"
         :class="{ 'order-last': !readerMode }"
         @ask="ask"
@@ -154,13 +154,13 @@
       />
       <MeetingPdf
         v-if="pdfOpen && readerMode && summaries.summary"
-        :title="currentTitle"
+        :title="pdfHidden ? mask(currentTitle) : currentTitle"
         :date="dateLabel"
         :duration="store.captionSource ? '' : formatTime(player.duration)"
         :sections="article"
-        :moments="moments"
+        :moments="pdfMoments"
         :warning="warning"
-        :speakers="!summaries.isStale && store.namedSpeakers.length ? t('speakers.roster') + ' · ' + store.namedSpeakers.join(', ') : ''"
+        :speakers="!pdfHidden && !summaries.isStale && store.namedSpeakers.length ? t('speakers.roster') + ' · ' + store.namedSpeakers.join(', ') : ''"
         @close="pdfOpen = false"
       />
       <!-- Visibility changes must not discard reader search, scroll or drafts. -->
@@ -190,7 +190,7 @@
             ref="summaryTab"
             :tools="tools"
             :moments="readerMode ? moments : undefined"
-            :article="readerMode ? article : undefined"
+            :article="readerMode ? readingArticle : undefined"
             :expanded="reading"
             :reading="reading"
             @close-tools="closeTools"
@@ -287,7 +287,9 @@ import SpeakerReview from './SpeakerReview.vue';
 import MeetingHeading from './MeetingHeading.vue';
 import MeetingPdf from './MeetingPdf.vue';
 import type { TranscriptSegment } from '@/types/transcript';
-import { groupSummarySections, summaryForCopy } from '@/utils/summaryMarkdown';
+import { useSummaryNames } from '@/composables/useSummaryNames';
+import { pdfSections } from '@/utils/summaryReading';
+import { groupSummarySections, type SummarySection } from '@/utils/summaryMarkdown';
 import { articleSections, meetingMoments, meetingTitle } from '@/utils/meetingReader';
 import { useChatStore } from '@/stores/chatStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -396,16 +398,13 @@ const conversation = computed(
 const segments = computed(() =>
   store.transcript?.path === source.value ? store.speakerRows : [],
 );
-const parsed = computed(() =>
-  groupSummarySections(summaries.summary?.markdown ?? '', segments.value),
-);
-function buildArticle(show: boolean) {
-  const sections = show
-    ? parsed.value
-    : groupSummarySections(
-        summaryForCopy(summaries.summary?.markdown ?? '', false),
-        segments.value,
-      );
+const { hidden, pdfHidden, mask, markdown } = useSummaryNames();
+const anonymousSegments = computed(() => segments.value.map(row => ({ ...row, text: mask.value(row.text) })));
+const screenSegments = computed(() => hidden.value ? anonymousSegments.value : segments.value);
+const parsed = computed(() => groupSummarySections(markdown(hidden.value), segments.value));
+const pdfParsed = computed(() => pdfHidden.value === hidden.value
+  ? parsed.value : groupSummarySections(markdown(pdfHidden.value), segments.value));
+function buildArticle(sections: SummarySection[]) {
   return summaries.summary?.format !== 'custom'
     ? articleSections(sections, [t('reader.owner'), t('reader.task'), t('reader.due')]).map(
         (section) => {
@@ -420,12 +419,21 @@ function buildArticle(show: boolean) {
       )
     : sections;
 }
-const article = computed(() => buildArticle(!!settings.settings.general.show_summary_timestamps));
-const moments = computed(() =>
-  readerMode.value && !store.captionSource && !summaries.isStale
-    ? meetingMoments(parsed.value, segments.value)
-    : [],
-);
+const article = computed(() => {
+  const showTimes = !!settings.settings.general.show_pdf_timestamps;
+  const sections = showTimes ? pdfParsed.value : groupSummarySections(markdown(pdfHidden.value));
+  return pdfSections(buildArticle(sections), {
+    title: t('meeting.followUp'),
+    headers: [t('reader.task'), t('reader.owner'), t('reader.due')],
+    unknown: t('speakers.unknown'),
+  }, showTimes);
+});
+// Keep citation boundaries for filtering. Only validated timestamps can become seek buttons.
+const readingArticle = computed(() => buildArticle(parsed.value));
+const hasTimeline = computed(() => readerMode.value && !store.captionSource && !summaries.isStale);
+const moments = computed(() => hasTimeline.value ? meetingMoments(parsed.value, screenSegments.value) : []);
+const pdfMoments = computed(() => hasTimeline.value && !settings.settings.general.hide_pdf_timeline
+  ? meetingMoments(pdfParsed.value, pdfHidden.value ? anonymousSegments.value : segments.value) : []);
 const dateLabel = computed(() => {
   const at = summaries.summary?.created_at;
   return at

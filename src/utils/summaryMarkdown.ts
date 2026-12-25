@@ -21,10 +21,10 @@ export type SummaryNode =
 export type SummarySection = {
   title: string | null;
   kind: 'overview' | 'decisions' | 'actions' | 'topics' | 'questions' | 'other';
-  nodes: (
+  nodes: ((
     | Exclude<SummaryNode, { type: 'heading' }>
     | { type: 'subheading'; text: string; depth: number }
-  )[];
+  ) & { speaker?: string })[];
 };
 
 export function summaryForCopy(

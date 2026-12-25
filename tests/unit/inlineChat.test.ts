@@ -10,6 +10,23 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useTranscriptStore } from "@/stores/transcriptStore";
 import { useSummaryStore } from "@/stores/summaryStore";
 import { setLocale } from "@/composables/useI18n";
+import { renderMeetingPdf, saveMeetingPdf } from "@/services/meetingPdf";
+vi.mock("@/services/meetingPdf", () => ({
+  renderMeetingPdf: vi.fn().mockResolvedValue(new Uint8Array([42])),
+  saveMeetingPdf: vi.fn().mockResolvedValue("saved"),
+}));
+vi.mock("@/services/pdfPreview", () => ({
+  openPdfPreview: async () => ({
+    destroy: vi.fn(),
+    promise: Promise.resolve({
+      numPages: 2,
+      getPage: async () => ({
+        getViewport: () => ({ width: 100, height: 140 }),
+        render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+      }),
+    }),
+  }),
+}));
 import InlineChat from "@/components/chat/InlineChat.vue";
 import ChatComposer from "@/components/chat/ChatComposer.vue";
 import ChatMessage from "@/components/chat/ChatMessage.vue";
@@ -156,8 +173,104 @@ describe("inline chat handlers", () => {
     const content = (n: TestNode): string => n.text + n.children.map(content).join("");
     expect(view.nodes().filter(n => n.tagName === "H4").map(content)).toEqual(["คู่มือ", "รายงาน"]);
     const paragraphs = view.nodes().filter(n => n.tagName === "P").map(content);
-    expect(paragraphs).toEqual(expect.arrayContaining(["ปรับข้อความให้ชัด", "รองรับการพิมพ์", "ส่งคู่มือให้ทีม"]));
+    expect(paragraphs).toEqual(expect.arrayContaining(["ปรับข้อความให้ชัด", "รองรับการพิมพ์"]));
+    expect(view.nodes().filter(n => n.tagName === "TD").map(content)).toEqual(["ส่งคู่มือให้ทีม", "Unknown", "Unknown"]);
     expect(useSummaryStore().summary?.markdown).toBe(markdown);
+    view.unmount();
+  });
+
+  it.each([true, false])("keeps screen, PDF and clipboard speaker settings independent (hide screen %s)", async hide => {
+    Object.assign(window, { setTimeout: vi.fn() });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    Object.assign(TestNode.prototype, { showModal() {}, scrollTo() {} });
+    const general = useSettingsStore().settings.general;
+    general.show_summary_timestamps = true;
+    general.hide_summary_speakers = hide;
+    general.hide_pdf_speakers = !hide;
+    general.hide_copy_speakers = hide;
+    useTranscriptStore().transcript = {
+      path: "/clip.wav", model: "cached", language: "th", prompt: "", created_at: 2,
+      speakers: { names: ["นุ่น", "พี่โน"], groups: [0, 1], revision: 3 },
+      segments: [{ start: 48.92, end: 54, text: "คุณนุ่นเสนอ" }, { start: 55, end: 58, text: "พี่โนตอบ" }],
+    };
+    const markdown = "## สรุป\nคุณนุ่นเสนอ [00:48]\n## ขั้นตอนถัดไป\nพี่โนตอบ [00:55]";
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "th", format: "custom",
+      markdown, created_at: 5, source_segments: 2, source_created_at: 3,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const click = (label: string) => view.nodes().find(n => n.props["aria-label"] === label)!.trigger("click");
+    expect(view.nodes().some(n => n.props["data-testid"] === "speaker-names")).toBe(!hide);
+    expect(view.nodes().some(n => n.props["aria-label"] === "Jump to 00:48")).toBe(true);
+    expect(view.nodes().some(n => n.tagName === "TABLE")).toBe(true);
+    expect(view.nodes().some(n => n.props["data-speaker-tone"] !== undefined)).toBe(!hide);
+    click("Copy summary");
+    expect(/นุ่น|พี่โน/.test(writeText.mock.calls[0][0])).toBe(!hide);
+    general.hide_copy_speakers = !hide;
+    await nextTick();
+    click("Copy summary");
+    expect(/นุ่น|พี่โน/.test(writeText.mock.calls[1][0])).toBe(hide);
+    click("Export PDF");
+    await nextTick();
+    const dialog = view.nodes().find(n => n.tagName === "DIALOG")!;
+    const descendants = (node: TestNode): TestNode[] => [node, ...node.children.flatMap(descendants)];
+    const document = () => vi.mocked(renderMeetingPdf).mock.calls.at(-1)![0];
+    const table = document().sections.flatMap(section => section.nodes).find(node => node.type === "table");
+    expect(table?.headers).toHaveLength(3);
+    expect(JSON.stringify(document().sections)).not.toContain('"type":"stamp"');
+    expect(document().moments).toHaveLength(2);
+    expect(/นุ่น|พี่โน/.test(JSON.stringify(document()))).toBe(hide);
+    const switches = () => descendants(dialog).filter(n => n.props.role === "switch");
+    expect(switches().map(n => n.props["aria-checked"])).toEqual([hide, false, true]);
+    for (const button of switches()) {
+      button.trigger("click");
+      await vi.waitFor(() => expect(useSettingsStore().summaryOptionsSaving).toBe(false));
+      await nextTick();
+    }
+    expect(switches().map(n => n.props["aria-checked"])).toEqual([!hide, true, false]);
+    expect(JSON.stringify(document().sections)).toContain("00:55");
+    expect(document().moments).toHaveLength(0);
+    expect(/นุ่น|พี่โน/.test(JSON.stringify(document()))).toBe(!hide);
+    const saveButton = () => descendants(dialog).find(n => n.tagName === "BUTTON" && n.props.class === "save");
+    await vi.waitFor(() => expect(saveButton()?.props.disabled).toBe(false));
+    click("Next page");
+    await nextTick();
+    expect(descendants(dialog).find(n => n.tagName === "CANVAS")?.props["aria-label"]).toBe("Page 2 of 2");
+    await vi.waitFor(() => expect(saveButton()?.props.disabled).toBe(false));
+    saveButton()!.trigger("click");
+    expect(vi.mocked(saveMeetingPdf).mock.calls.at(-1)?.[1]).toBe(await vi.mocked(renderMeetingPdf).mock.results.at(-1)?.value);
+    expect(general.show_summary_timestamps).toBe(true);
+    expect(general.hide_summary_speakers).toBe(hide);
+    expect(general.hide_copy_speakers).toBe(!hide);
+    expect(useSummaryStore().summary?.markdown).toBe(markdown);
+    view.unmount();
+    Reflect.deleteProperty(TestNode.prototype, "scrollTo");
+    Reflect.deleteProperty(TestNode.prototype, "showModal");
+  });
+
+  it("plays the exact validated start from a speaker heading without repeating the name", async () => {
+    useSettingsStore().settings.general.show_summary_timestamps = true;
+    useTranscriptStore().transcript = {
+      path: "/clip.wav", model: "cached", language: "th", prompt: "", created_at: 2,
+      speakers: { names: ["นุ่น"], groups: [0], revision: 3 },
+      segments: [{ start: 48.92, end: 54, text: "เสนอให้แยก" }],
+    };
+    useSummaryStore().summary = {
+      path: "/clip.wav", model: "test", language: "th", format: "custom",
+      markdown: "## ประเด็น\nคุณนุ่นเสนอให้แยก [00:48] [00:50]", created_at: 5,
+      source_segments: 1, source_created_at: 3,
+    };
+    const view = mountView(TranscriptPanel, {}, getActivePinia()!);
+    await nextTick();
+    const header = view.nodes().find(n => n.props.class === "point-header");
+    expect(header).toBeDefined();
+    const button = view.nodes().find(n => n.props["aria-label"] === "Jump to 00:48" && n.parent?.parent === header);
+    expect(button).toBeDefined();
+    button!.trigger("click");
+    expect(invoke).toHaveBeenCalledWith("player_seek_absolute", { seconds: 48.92 });
+    expect(view.nodes().some(n => n.props["aria-label"] === "Jump to 00:50")).toBe(false);
     view.unmount();
   });
 
@@ -177,7 +290,10 @@ describe("inline chat handlers", () => {
     await nextTick();
     const names = () => view.nodes().map(n => n.text).filter(text => text.startsWith("Speakers in source"));
     expect(names()).toEqual([]);
-    expect(view.find("speaker-names").text).toContain("กานต์");
+    expect(view.find("speaker-name-0").text).toBe("กานต์");
+    expect(view.find("speaker-name-1").text).toBe("นิด");
+    expect(view.find("speaker-name-0").parent?.props["data-speaker-tone"]).toBe(0);
+    expect(view.find("speaker-name-1").parent?.props["data-speaker-tone"]).toBe(1);
     useSummaryStore().summary!.source_created_at = 2;
     await nextTick();
     expect(names()).toEqual([]);
