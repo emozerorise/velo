@@ -113,16 +113,15 @@
               class="ml-auto text-[11px] text-fg/45 font-mono truncate"
               :title="store.summary?.model"
             >
-              {{ t(`summary.format.${savedFormat}`) }} ·
-              <span v-if="savedFormat === 'meeting' && savedDetail === 'detailed'" data-testid="saved-summary-detail">{{ t('summary.detail.detailed') }} ·</span>
-              {{ store.summary?.model }}
+              {{ t(`summary.format.${savedFormat}`) }}
+              <span v-if="savedFormat === 'meeting' && savedDetail === 'detailed'" data-testid="saved-summary-detail"> · {{ t('summary.detail.detailed') }}</span>
             </span>
           </div>
           <div v-if="!confirmClear" class="flex flex-wrap gap-2 summary-actions">
             <button
               ref="copyTrigger"
               @keydown.shift.tab="dismissTools"
-              @click="copy(displayMarkdown)"
+              @click="copy(copyMarkdown)"
             >
               <Check v-if="copied" class="w-3.5 h-3.5 text-success" />
               <Copy v-else class="w-3.5 h-3.5" />
@@ -146,6 +145,9 @@
               <Maximize2 class="size-3.5" />
               {{ t('workspace.watchVideo') }}
             </button>
+            <button v-if="canReviewSpeakers" :disabled="clearBusy" @click="dismissTools(); transcripts.reviewSpeakers()">
+              <Users class="size-3.5" /> {{ t('speakers.manage') }}
+            </button>
             <button ref="againTrigger" data-testid="regenerate" :disabled="clearBusy" @click="regenerate">
               <RefreshCw class="w-3.5 h-3.5" />
               {{ t('summary.again') }}
@@ -158,6 +160,21 @@
               <Minimize2 v-if="expanded" class="w-3.5 h-3.5" />
               <Maximize2 v-else class="w-3.5 h-3.5" />
               {{ expanded ? t('summary.collapse') : t('summary.expand') }}
+            </button>
+            <button
+              v-for="option in nameOptions"
+              :key="option.key"
+              type="button"
+              role="switch"
+              :data-testid="option.key"
+              :aria-checked="option.checked"
+              :disabled="settings.summaryOptionsSaving"
+              @click="toggleNames(option.key)"
+              @keydown.space.stop.prevent="toggleNames(option.key)"
+            >
+              <Users class="size-3.5" aria-hidden="true" />
+              {{ t(option.label) }}
+              <span class="name-switch" aria-hidden="true" />
             </button>
             <button
               :aria-pressed="showTimestamps"
@@ -231,21 +248,6 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
           </div>
         </div>
 
-        <p
-          v-if="(store.summary?.omitted_uncertain_claims ?? 0) > 0"
-          data-testid="summary-omission"
-          role="status"
-          class="px-5 py-3 text-sm leading-relaxed text-fg/70 bg-warning/10 border-b border-warning/20"
-        >
-          {{ t('summary.omission', { count: store.summary?.omitted_uncertain_claims ?? 0 }) }}
-        </p>
-        <p
-          v-if="store.isStale"
-          class="px-3 py-2 text-[11px] text-amber-500/90 bg-amber-500/10 border-b border-amber-500/20"
-        >
-          {{ t('summary.stale') }}
-        </p>
-
         <div
           class="summary-scroll shrink-0 px-4 py-5"
           :class="reading ? 'summary-reading' : 'bg-inset/[0.08]'"
@@ -256,6 +258,38 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
               reading ? 'max-w-[64rem] space-y-7' : 'max-w-[46rem] space-y-4'
             "
           >
+            <div v-if="store.summary?.path === sourcePath" class="summary-context">
+              <div class="summary-byline">
+                <SpeakerRoster
+                  v-if="canReviewSpeakers && !hidden" :names="roster"
+                  :filterable="!store.isStale" :selected="selectedSpeaker" :disabled="clearBusy"
+                  @filter="selectedSpeaker = $event" @edit="transcripts.reviewSpeakers()" />
+                <div v-if="store.summary?.model" class="flex min-w-0 items-center gap-2 text-[13px] text-fg/70">
+                  <Sparkles class="size-4 shrink-0 text-accent" aria-hidden="true" />
+                  <span class="shrink-0">{{ t('summary.createdBy') }}</span>
+                  <bdi data-testid="summary-author" class="min-w-0 text-fg/90 [overflow-wrap:anywhere]">{{ store.summary.model }}</bdi>
+                </div>
+              </div>
+              <div
+                v-if="store.isStale || (store.summary?.omitted_uncertain_claims ?? 0) > 0"
+                class="summary-notice" role="status">
+                <Info class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+                <div class="min-w-0 flex-1 space-y-1">
+                  <p v-if="store.isStale">{{ t('summary.stale') }}</p>
+                  <p v-if="(store.summary?.omitted_uncertain_claims ?? 0) > 0" data-testid="summary-omission">
+                    {{ t('summary.omission', { count: store.summary?.omitted_uncertain_claims ?? 0 }) }}
+                  </p>
+                </div>
+                <button
+                  v-if="store.isStale" type="button" data-testid="refresh-stale"
+                  :disabled="clearBusy" @click="regenerate">
+                  <RefreshCw class="size-3.5" aria-hidden="true" />{{ t('summary.again') }}
+                </button>
+              </div>
+            </div>
+            <p v-if="selectedSpeaker && !sections.length" role="status" class="py-6 text-sm text-fg/70">
+              {{ t('speakers.noMentions') }}
+            </p>
             <template
               v-for="(section, index) in sections"
               :key="`${store.summary?.created_at}-${index}`"
@@ -277,7 +311,7 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                     class="w-4 h-4 text-fg/45 shrink-0"
                     aria-hidden="true"
                   />
-                  <span class="flex-1">{{ section.title }}</span>
+                  <span class="flex-1"><SpeakerText :text="section.title ?? ''" /></span>
                   <span
                     class="text-[11px] font-normal text-fg/45 group-open:hidden"
                     >{{ t('summary.showDetails') }}</span
@@ -319,10 +353,11 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                     "
                     aria-hidden="true"
                   />
-                  {{ section.title }}
+                  <SpeakerText :text="section.title ?? ''" />
                 </h3>
                 <SummarySectionBody
-                  :article="!!moments && savedFormat !== 'custom'"
+                  :points="!!article && section.kind !== 'actions'"
+                  :article="!!moments && section.kind !== 'actions' && savedFormat !== 'custom'"
                   :nodes="section.nodes"
                   :show-timestamps="canSeek"
                   @seek="seek"
@@ -330,7 +365,7 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
               </section>
             </template>
             <MeetingTimeline
-              v-if="moments"
+              v-if="moments && !selectedSpeaker"
               :key="store.summary?.path"
               :moments="moments"
               @ask="emit('ask', $event)"
@@ -348,21 +383,35 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
       </template>
 
       <div v-else class="summary-empty">
-        <div class="setup-card">
-          <p v-if="cleared" role="status" class="mb-4 text-sm text-accent">{{ t('summary.cleared') }}</p>
-          <button
-            v-if="reselecting" type="button" data-testid="back-to-summary"
-            class="mb-5 inline-flex items-center gap-2 text-sm text-accent"
-            :disabled="settings.summaryOptionsSaving" @click="backToSummary">
-            <ChevronRight class="size-4 rotate-180" aria-hidden="true" />
-            {{ t('summary.backToSaved') }}
-          </button>
-          <div class="setup-heading">
+        <div class="setup-card" :class="{ regenerate: reselecting }">
+          <div v-if="reselecting" class="again-heading">
+            <div class="flex items-center gap-3">
+              <span class="again-icon"><Sparkles aria-hidden="true" /></span>
+              <h2>{{ t('summary.chooseAgain') }}</h2>
+            </div>
+            <button
+type="button" data-testid="back-to-summary"
+              class="inline-flex items-center gap-1 text-sm text-accent hover:underline"
+              :disabled="settings.summaryOptionsSaving" @click="backToSummary">
+              <ChevronRight class="size-4 rotate-180" aria-hidden="true" />
+              {{ t('summary.backToSaved') }}
+            </button>
+            <p>{{ t('summary.progressKeep') }}</p>
+          </div>
+          <div v-else-if="transcripts.hasTranscript" class="again-heading">
+            <div class="flex items-center gap-3">
+              <span class="again-icon"><Sparkles aria-hidden="true" /></span>
+              <h2>{{ t(reuse ? 'summary.runSummaryOnly' : 'summary.redoBoth') }}</h2>
+            </div>
+            <span v-if="cleared" role="status" class="flex items-center gap-1.5 text-sm text-fg/70">
+              <CircleCheck class="size-4 text-success" aria-hidden="true" />{{ t('summary.cleared') }}
+            </span>
+          </div>
+          <div v-else class="setup-heading">
             <span class="setup-icon" aria-hidden="true"><AudioLines /></span>
             <div>
-              <h2>{{ t(reselecting ? 'summary.chooseAgain' : reuse ? 'summary.runSummaryOnly' : 'summary.prepare') }}</h2>
-              <p v-if="reselecting" class="text-sm">{{ t('summary.savedModel', { model: store.summary?.model ?? '—' }) }}</p>
-              <p>{{ t(reselecting ? 'summary.progressKeep' : reuse ? 'summary.empty' : 'summary.setupHelp') }}</p>
+              <h2>{{ t('summary.prepare') }}</h2>
+              <p>{{ t('summary.setupHelp') }}</p>
             </div>
           </div>
 
@@ -375,12 +424,12 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
             </button>
           </div>
 
-          <div v-if="showSpeech" class="speech-options">
+          <div v-if="showSpeech" class="speech-options" :class="{ saved: transcripts.hasTranscript }">
             <label class="speech-row">
               <AudioLines aria-hidden="true" />
-              <span>{{ t('summary.speechModel') }}</span>
+              <span>{{ t(transcripts.hasTranscript ? 'summary.source' : 'summary.speechModel') }}</span>
               <select
-                data-testid="speech-model" :aria-label="t('summary.speechModel')"
+                data-testid="speech-model" :aria-label="t(transcripts.hasTranscript ? 'summary.source' : 'summary.speechModel')"
                 :value="speechModel ?? ''" :disabled="transcripts.isRunning || transcripts.isDownloading"
                 @change="speechModel = (($event.target as HTMLSelectElement).value || undefined) as SpeechModel | undefined"
               >
@@ -394,13 +443,22 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
             <p v-else-if="transcripts.hasTranscript" role="status" class="px-3 pb-3 text-sm text-amber-600 dark:text-amber-400">
               {{ t('summary.replaceTranscript') }}
             </p>
+            <SpeakerRoster
+              v-if="reuse && canReviewSpeakers && transcripts.namedSpeakers.length"
+              class="pb-2" :names="roster" :disabled="clearBusy"
+              @edit="transcripts.reviewSpeakers()" />
+            <label class="review-row">
+              <Users aria-hidden="true" />
+              <span>{{ t(withSummary ? 'summary.reviewBefore' : 'speakers.option') }}</span>
+              <input v-model="transcripts.reviewVoices" type="checkbox" role="switch" data-testid="review-voices" />
+            </label>
             <p v-if="transcripts.error" role="alert" class="px-3 pb-2 text-sm text-danger">{{ transcripts.error }}</p>
           </div>
-          <div v-if="withSummary" class="setup-options">
-            <button v-if="reselecting" type="button" data-testid="change-provider" @click="settings.openSettings('ai')">
-              <SlidersHorizontal aria-hidden="true" />
+          <div v-if="withSummary" class="again-options">
+            <button type="button" data-testid="change-provider" @click="settings.openSettings('ai')">
+              <Server aria-hidden="true" />
               <span>{{ t('summary.changeProvider') }}</span>
-              <bdi class="setup-value truncate">{{ providerHost }}</bdi>
+              <bdi :title="providerHost" class="setup-value truncate">{{ providerLabel }}</bdi>
               <ChevronRight aria-hidden="true" />
             </button>
             <button
@@ -411,23 +469,30 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
               <span class="setup-value">{{ t(`summary.format.${settings.settings.summary.format ?? 'meeting'}`) }}</span>
               <ChevronRight aria-hidden="true" />
             </button>
-            <button
-              ref="modelTrigger"
-              type="button" data-testid="choose-summary-model"
-              :aria-expanded="modelsOpen"
-              :disabled="settings.summaryOptionsSaving"
-              @keydown.esc="closeModels"
-              @click="modelsOpen ? closeModels() : loadModels()">
-              <Cpu aria-hidden="true" />
-              <span>{{ t('summary.summaryModel') }}</span>
-              <span class="setup-value truncate">{{ selectedModel || '—' }}</span>
-              <ChevronDown aria-hidden="true" :class="{ 'rotate-180': modelsOpen }" />
-            </button>
           </div>
+          <div v-if="withSummary && !reselecting" class="again-label">
+            <strong>{{ t('summary.summaryModel') }}</strong>
+          </div>
+          <button
+            v-if="withSummary && !reselecting && !(modelsOpen && models.length > 4)"
+            ref="modelTrigger" type="button" data-testid="choose-summary-model"
+            class="model-choice" :aria-expanded="modelsOpen" :disabled="settings.summaryOptionsSaving"
+            @keydown.esc="closeModels" @click="modelsOpen ? closeModels() : loadModels()">
+            <Cpu class="size-5 shrink-0 text-accent" aria-hidden="true" />
+            <span class="truncate" :title="selectedModel">{{ selectedModel || t('summary.pickModel') }}</span>
+            <span class="ml-auto shrink-0 text-sm text-accent">{{ t('summary.changeModel') }}</span>
+            <ChevronDown class="size-4 shrink-0 text-accent" :class="{ 'rotate-180': modelsOpen }" aria-hidden="true" />
+          </button>
           <div
-            v-if="withSummary && modelsOpen"
-            class="mt-2 rounded-xl border border-fg/15 p-2 text-base"
-            role="group" :aria-label="t('summary.summaryModel')" @keydown.esc.stop="closeModels">
+            v-if="withSummary && (reselecting || modelsOpen)"
+            :class="{ 'mt-2': !reselecting && models.length <= 4 }"
+            role="group" :aria-label="t('summary.summaryModel')" @keydown.esc.stop="reselecting ? backToSummary() : closeModels()">
+            <div v-if="reselecting" class="again-label">
+              <strong>{{ t('summary.summaryModel') }}</strong>
+              <span v-if="store.summary?.model && !models.includes(store.summary.model)" class="truncate">
+                {{ t('summary.savedModel', { model: store.summary.model }) }}
+              </span>
+            </div>
             <p v-if="loadingModels" role="status" class="p-3">{{ t('summary.loadingModels') }}</p>
             <template v-else>
               <p v-if="modelError" role="alert" data-testid="model-error" class="p-3 text-danger">{{ modelError }}</p>
@@ -435,8 +500,12 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                 {{ t('library.retry') }}
               </button>
               <template v-else>
-                <p class="px-3 py-2 text-sm text-fg/70">{{ t(reselecting ? 'summary.modelOnConfirm' : 'summary.modelDefault') }}</p>
-                <div class="max-h-56 overflow-y-auto">
+                <SummaryModelPicker
+                  v-if="models.length > 4" :initially-open="!reselecting"
+                  :models="models" :selected="blocked ? '' : selectedModel"
+                  :previous="store.summary?.model" :provider="settings.settings.summary"
+                  :disabled="settings.summaryOptionsSaving" @select="chooseModel" />
+                <div v-else class="again-grid">
                   <button
                     v-for="name in models" :key="name" type="button"
                     :data-testid="'model-' + name"
@@ -444,7 +513,9 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
                     :disabled="settings.summaryOptionsSaving"
                     class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-accent/5 aria-pressed:bg-accent/10 aria-pressed:text-accent"
                     @click="chooseModel(name)">
-                    <span class="break-all">{{ name }}</span>
+                    <span class="min-w-0 break-all">{{ name }}</span>
+                    <span v-if="reselecting && name === store.summary?.model" class="saved-badge">{{ t('summary.previousModel') }}</span>
+                    <Circle v-if="name !== selectedModel" class="size-5 shrink-0 text-fg/40" aria-hidden="true" />
                     <CircleCheck v-if="name === selectedModel" class="size-5 shrink-0" aria-hidden="true" />
                   </button>
                 </div>
@@ -452,32 +523,38 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
             </template>
           </div>
 
-          <p class="setup-privacy" aria-live="polite">
-            <ShieldCheck aria-hidden="true" />
-            <span v-if="!withSummary">{{ t('summary.transcriptDescription') }}</span>
-            <span v-else-if="remote">
-              {{ t(reselecting || transcripts.hasTranscript ? 'summary.remoteExisting' : 'summary.remoteChained') }}
-              <bdi class="block">{{ providerHost }}</bdi>
-            </span>
-            <span v-else>{{ t('summary.localNote') }}</span>
+          <p v-if="reselecting && selectedModel && !blocked && !loadingModels" class="again-note">
+            {{ t('summary.modelOnConfirm') }}
           </p>
-          <SpeechInstaller
-            v-if="needsDownload || (showSpeech && !reuse && transcripts.isDownloading)"
-            :only="edge ? 'typhoon' : 'whisper'"
-          />
-          <button
-            v-else-if="withSummary" type="button" class="setup-start" data-testid="start-summary"
-            :disabled="settings.summaryOptionsSaving || chat.isRunning || transcripts.isRunning || (reselecting && (loadingModels || !selectedModel || blocked))"
-            @click="startSummary">
-            {{ t(reselecting ? 'summary.confirmAgain' : reuse ? 'summary.startSummary' : transcripts.hasTranscript ? 'summary.redoBoth' : 'summary.startBoth') }}
-            <ArrowRight aria-hidden="true" />
-          </button>
-          <button
-            v-else type="button" class="setup-start" data-testid="start-transcript"
-            :disabled="transcripts.isRunning" @click="transcribeOnly">
-            {{ t('summary.startTranscript') }} <ArrowRight aria-hidden="true" />
-          </button>
-
+          <p v-if="!reselecting && modelsOpen && models.length" class="again-note">{{ t('summary.modelDefault') }}</p>
+          <div class="again-footer">
+            <p class="setup-privacy" aria-live="polite">
+              <Cloud v-if="withSummary && remote" aria-hidden="true" />
+              <ShieldCheck v-else aria-hidden="true" />
+              <span v-if="!withSummary">{{ t('summary.transcriptDescription') }}</span>
+              <span v-else-if="remote">
+                {{ t(reselecting || transcripts.hasTranscript ? 'summary.remoteExisting' : 'summary.remoteChained') }}
+                <bdi class="block">{{ providerHost }}</bdi>
+              </span>
+              <span v-else>{{ t('summary.localNote') }}</span>
+            </p>
+            <SpeechInstaller
+              v-if="needsDownload || (showSpeech && !reuse && transcripts.isDownloading)"
+              :only="edge ? 'typhoon' : 'whisper'"
+            />
+            <button
+              v-else-if="withSummary" type="button" class="setup-start" data-testid="start-summary"
+              :disabled="settings.summaryOptionsSaving || chat.isRunning || transcripts.isRunning || (reselecting && (loadingModels || !selectedModel || blocked))"
+              @click="startSummary">
+              {{ t(reselecting ? 'summary.confirmAgain' : reuse ? 'summary.startSummary' : transcripts.hasTranscript ? 'summary.redoBoth' : 'summary.startBoth') }}
+              <ArrowRight aria-hidden="true" />
+            </button>
+            <button
+              v-else type="button" class="setup-start" data-testid="start-transcript"
+              :disabled="transcripts.isRunning" @click="transcribeOnly">
+              {{ t('summary.startTranscript') }} <ArrowRight aria-hidden="true" />
+            </button>
+          </div>
           <div
             v-if="store.error"
             role="alert" class="mt-4 text-sm text-danger break-words"
@@ -509,8 +586,10 @@ type="button" data-testid="confirm-clear" :disabled="clearBusy"
 </template>
 
 <script setup lang="ts">
+import SpeakerText from './SpeakerText.vue';
+import { Circle, Cloud, Server, Users } from '@lucide/vue';
 import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
-import { computed, ref, watch, nextTick } from 'vue';
+import { computed, ref, watch, nextTick, provide } from 'vue';
 import { useChatStore } from '@/stores/chatStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import {
@@ -540,6 +619,11 @@ import {
 } from '@lucide/vue';
 import { summaryService } from '@/services/summaryService';
 import SummarySectionBody from './SummarySectionBody.vue';
+import { useSummaryNames } from '@/composables/useSummaryNames';
+import { readingSections } from '@/utils/summaryReading';
+import { speakerHighlights, speakerMatcher, speakerRoster } from '@/utils/speakerHighlights';
+import SpeakerRoster from './SpeakerRoster.vue';
+import SummaryModelPicker from './SummaryModelPicker.vue';
 import SummaryPromptEditor from './SummaryPromptEditor.vue';
 import AudioJobProgress from './AudioJobProgress.vue';
 import SummaryProgress from './SummaryProgress.vue';
@@ -588,6 +672,20 @@ watch(() => store.isRunning, async (running) => {
   if (scrollElement.value) scrollElement.value.scrollTop = 0;
 });
 const transcripts = useTranscriptStore();
+const { hidden, markdown } = useSummaryNames();
+const speakerByTime = computed(() => {
+  const transcript = transcripts.transcript;
+  const speakers = transcript?.speakers;
+  const labels = new Map<number, string>();
+  if (hidden.value || !transcript || !speakers || store.isStale || transcript.path !== store.summary?.path) return labels;
+  transcript.segments.forEach((row, i) => {
+    const id = speakers.groups[i];
+    const name = id == null ? '' : speakers.names[id];
+    if (name) labels.set(row.start, name);
+  });
+  return labels;
+});
+provide('speakerByTime', speakerByTime);
 const settings = useSettingsStore();
 const player = usePlayerStore();
 const { t } = useI18n();
@@ -605,6 +703,17 @@ const cancelClear = ref<HTMLButtonElement | null>(null);
 const clearBusy = computed(() => chat.isRunning || transcripts.isRunning || store.isRunning || store.discarding);
 const sourcePath = computed(() => transcripts.captionSource?.path ?? player.mediaInfo?.path);
 const library = useLibraryStore();
+const canReviewSpeakers = computed(() => transcripts.hasTranscript && !transcripts.captionSource &&
+  transcripts.transcript?.path === sourcePath.value);
+const roster = computed(() => speakerRoster(transcripts.transcript?.speakers));
+const selectedSpeaker = ref<string | null>(null);
+watch([sourcePath, hidden, () => store.summary, () => store.isStale, canReviewSpeakers, roster], () => {
+  selectedSpeaker.value = null;
+});
+provide(speakerHighlights, computed(() => speakerMatcher(
+  !hidden.value && canReviewSpeakers.value && !store.isStale && store.summary?.path === sourcePath.value
+    ? roster.value : [],
+)));
 const recording = computed(() => library.snapshot.recordings.find(r => r.path === sourcePath.value));
 function dismissTools(event?: Event) {
   if (!props.tools || store.discarding) return;
@@ -708,7 +817,7 @@ async function chooseModel(model: string) {
     draftModel.value = model;
     blocked.value = false;
     modelError.value = '';
-    return closeModels();
+    return;
   }
   if (model === settings.settings.summary.model) return closeModels();
   modelError.value = '';
@@ -723,6 +832,17 @@ const optionsError = ref('');
 const showTimestamps = computed(
   () => settings.settings.general.show_summary_timestamps === true,
 );
+const nameOptions = computed(() => [
+  { key: 'hide_summary_speakers', label: 'speakers.showNames', checked: !hidden.value },
+  { key: 'hide_pdf_speakers', label: 'speakers.hidePdf', checked: !!settings.settings.general.hide_pdf_speakers },
+  { key: 'hide_copy_speakers', label: 'speakers.hideCopy', checked: !!settings.settings.general.hide_copy_speakers },
+] as const);
+async function toggleNames(key: typeof nameOptions.value[number]['key']) {
+  if (settings.summaryOptionsSaving) return;
+  optionsError.value = '';
+  const speakerOption = { key, hidden: !settings.settings.general[key] };
+  if (!await settings.saveSummaryOptions({ speakerOption })) optionsError.value = t('summary.optionsSaveError');
+}
 async function toggleTimestamps() {
   if (settings.summaryOptionsSaving) return;
   optionsError.value = '';
@@ -748,6 +868,7 @@ const displayError = computed(() => {
     summary_work_limit: 'summary.workLimit',
     summary_gateway_invalid_sources: 'summary.gatewayInvalidSources',
     summary_review_unstable: 'summary.reviewUnstable',
+    summary_thai_review: 'summary.thaiReview',
     summary_review_invalid: 'summary.reviewInvalid',
     summary_layout_unsupported: 'summary.layoutUnsupportedParts',
     summary_part_layout_invalid: 'summary.partLayoutInvalid',
@@ -763,19 +884,26 @@ const displayError = computed(() => {
   if (error.includes('ended before completion')) return t('summary.incomplete');
   return error;
 });
-defineExpose({ copySummary: () => copy(displayMarkdown.value), copied, reselecting });
+defineExpose({ copySummary: () => copy(copyMarkdown.value), copied, reselecting });
 const savedFormat = computed(() => store.summary?.format ?? 'meeting');
 const savedDetail = computed(() => store.summary?.meeting_detail ?? 'standard');
 const displayMarkdown = computed(() => summaryForCopy(
-  store.summary?.markdown ?? '', showTimestamps.value,
+  markdown(hidden.value), showTimestamps.value,
 ));
-const sections = computed(() =>
+const copyMarkdown = computed(() => summaryForCopy(
+  markdown(!!settings.settings.general.hide_copy_speakers), showTimestamps.value,
+));
+const sections = computed(() => readingSections(
   props.article ?? groupSummarySections(
     displayMarkdown.value,
     transcripts.transcript?.path === store.summary?.path
       ? transcripts.transcript?.segments ?? [] : [],
   ),
-);
+  roster.value.map(s => s.name), selectedSpeaker.value,
+  { title: t('meeting.followUp'), headers: [t('reader.task'), t('reader.owner'), t('reader.due')], unknown: t('speakers.unknown') },
+  canSeek.value,
+  props.article && canReviewSpeakers.value && store.summary?.path === sourcePath.value && speakerByTime.value.size ? speakerByTime.value : undefined,
+));
 function sectionIcon(kind: SummarySection['kind']) {
   return {
     overview: AlignLeft,
@@ -790,6 +918,14 @@ function sectionIcon(kind: SummarySection['kind']) {
 const destination = computed(() => reselecting.value
   ? settings.settings.summary.base_url : store.status?.base_url ?? settings.settings.summary.base_url);
 const providerHost = computed(() => hostFor(destination.value));
+const providerLabel = computed(() => {
+  switch (settings.settings.summary.provider) {
+    case 'ollama': return 'Ollama';
+    case 'deepseek': return 'DeepSeek';
+    case 'igenco': return 'IGENCO';
+    default: return providerHost.value;
+  }
+});
 const remote = computed(() => reselecting.value ? providerIsRemote(destination.value)
   : store.status?.remote ?? providerIsRemote(destination.value));
 
@@ -815,6 +951,8 @@ const stageLabel = computed(() => {
       return t('summary.checking');
     case 'extracting':
       return t('summary.extracting');
+    case 'naming':
+      return t('speakers.naming');
     case 'transcribing':
       return t('summary.transcribing');
     case 'mapping':
@@ -878,6 +1016,7 @@ function regenerate() {
 }
 
 function backToSummary() {
+  if (settings.summaryOptionsSaving) return;
   closeModels();
   reselecting.value = false;
   draftModel.value = '';
@@ -1000,20 +1139,27 @@ function transcribeOnly() {
 }
 .speech-row option { @apply bg-surface text-fg; }
 .speech-options .saved-run { @apply gap-x-3 border-0 bg-transparent px-3 pt-0 pb-3; }
-.speech-options + .setup-options { margin-top: 10px; border-top: none; }
-@container (max-width: 490px) {
-  .speech-row { grid-template-columns: 20px 1fr 20px; gap: 4px 8px; }
-  .speech-row select { grid-area: 2 / 2 / 3 / 4; text-align: left; }
-  .speech-row svg:last-child { grid-area: 2 / 3; }
+.speech-options + .setup-value { @apply text-right font-normal text-fg/85; }
+.setup-privacy svg { @apply size-5 shrink-0 text-fg/60; }
+.speech-options.saved { @apply rounded-none border-y border-fg/10 bg-transparent; }
+.saved .speech-row { @apply px-0 pb-1; }
+.saved .speech-row select { @apply text-accent; }
+.saved .saved-run { @apply pl-[34px]; }
+.review-row {
+  @apply flex min-h-12 cursor-pointer items-center gap-3 border-t border-fg/10 px-3 py-2 text-sm;
 }
-.setup-options { @apply mt-4 divide-y divide-fg/10 border-y border-fg/10; }
-.setup-options button {
-  @apply grid min-h-[54px] w-full items-center gap-3 px-3 py-3 text-left font-semibold hover:bg-accent/5;
-  grid-template-columns: 22px auto minmax(0, 1fr) 20px;
+.saved .review-row { @apply px-0; }
+.review-row svg { @apply size-5 shrink-0 text-fg/60; }
+.review-row input {
+  @apply ml-auto h-[22px] w-10 shrink-0 cursor-pointer appearance-none rounded-full bg-fg/25 p-[3px] focus-visible:outline-accent;
 }
-.setup-options svg, .setup-privacy svg { @apply size-5 shrink-0 text-fg/60; }
-.setup-options svg:last-child { @apply size-6; }
-.setup-value { @apply text-right font-normal text-fg/85; }
+.review-row input::before {
+  content: '';
+  @apply block size-4 rounded-full bg-white shadow-sm;
+}
+.review-row input:checked { @apply bg-blue-500; }
+.review-row input:checked::before { transform: translateX(18px); }
+.model-choice { @apply flex w-full items-center gap-3 rounded-xl border border-fg/15 px-4 py-3 text-left font-medium hover:bg-fg/5; }
 .setup-privacy {
   @apply my-5 flex items-center gap-3 px-3 text-fg/80;
   font-size: 0.93em;
@@ -1029,19 +1175,12 @@ function transcribeOnly() {
   .setup-icon { width: 50px; height: 50px; border-radius: 13px; }
   .setup-modes button { min-height: 44px; gap: 6px; padding: 8px; }
   .setup-modes svg, .setup-start svg { width: 20px; height: 20px; }
-  .setup-options { margin-top: 16px; }
-  .setup-options button { min-height: 54px; grid-template-columns: 22px auto minmax(0, 1fr) 18px; }
-  .setup-options button, .setup-privacy { gap: 10px; padding-inline: 2px; }
-  .setup-options button svg, .setup-privacy svg { width: 22px; height: 22px; }
   .setup-privacy { margin-block: 20px; }
   .setup-start { min-height: 44px; }
 }
 @container (max-width: 390px) {
   .setup-modes { grid-template-columns: 1fr; }
-  .setup-options button { grid-template-columns: 22px minmax(0, 1fr) 20px; row-gap: 2px; }
   .setup-value { grid-column: 2; text-align: left; }
-  .setup-options svg { grid-row: 1 / 3; }
-  .setup-options svg:last-child { grid-column: 3; }
 }
 @media (max-height: 550px) {
   .summary-toolbar {
@@ -1072,6 +1211,54 @@ function transcribeOnly() {
     padding: 12px 24px;
   }
 }
+.again-heading, .again-label, .again-footer {
+  @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2;
+}
+.again-heading h2 { @apply text-xl font-semibold; }
+.again-heading p { @apply w-full text-sm leading-relaxed text-fg/70; }
+.again-icon { @apply grid size-9 place-items-center rounded-xl bg-accent/10 text-accent; }
+.again-icon svg { @apply size-5; }
+.again-options, .again-grid {
+  @apply grid grid-cols-2 gap-3;
+}
+.again-options { @apply my-4; }
+.again-options button {
+  @apply grid items-center rounded-xl bg-fg/5 px-3.5 py-3 text-left hover:bg-fg/10;
+  grid-template-columns: 18px minmax(0,1fr) 18px;
+  gap: 4px 10px;
+}
+.again-options svg { @apply size-4 text-fg/65; }
+.again-options svg:last-child { grid-column: 3; grid-row: 1 / 3; }
+.again-options button > span:first-of-type { @apply text-sm text-fg/70; }
+.again-options .setup-value { @apply col-start-2 text-left font-medium text-fg; }
+.again-label { @apply mb-2.5 text-sm; }
+.again-label span { @apply text-fg/65; }
+.again-grid { max-height: clamp(110px, 23vh, 220px); overflow-y: auto; padding: 3px; margin: -3px; }
+.again-grid button { @apply min-h-12 border border-fg/15 rounded-xl; }
+.again-grid button[aria-pressed="true"] { @apply border-accent/70; }
+.again-grid button:only-child { grid-column: 1 / -1; }
+.again-grid button > svg { margin-left: auto; }
+.saved-badge { @apply shrink-0 rounded-md bg-fg/[.06] px-2 py-0.5 text-xs text-fg/75; }
+.again-note { @apply mt-2.5 text-sm text-fg/65; }
+.again-footer { @apply mt-4 border-t border-fg/10 pt-4; }
+.again-footer .setup-privacy { @apply m-0 min-w-0 gap-2 p-0 text-sm text-fg/75; flex: 1 1 180px; }
+.again-footer .setup-privacy span { min-width: 0; }
+.again-footer .setup-start { @apply w-auto min-w-44 px-6; }
+@container (max-width: 590px) {
+  .again-grid, .again-options { @apply grid-cols-1 gap-2; }
+  .again-options { @apply my-3; }
+  .again-options button { @apply py-2.5; grid-template-columns: 18px auto minmax(0,1fr) 18px; }
+  .again-options .setup-value { @apply col-start-3 text-right; }
+  .again-options svg:last-child { grid-column: 4; grid-row: 1; }
+  .again-grid button { @apply min-h-11; }
+  .again-footer .setup-start { width: 100%; }
+  .again-footer { @apply mt-3 pt-3 gap-3; }
+}
+@container (max-width: 365px) {
+  .again-options button { grid-template-columns: 18px minmax(0,1fr) 18px; }
+  .again-options .setup-value { @apply col-start-2 text-left; }
+  .again-options svg:last-child { grid-column: 3; grid-row: 1 / 3; }
+}
 .summary-actions button {
   @apply inline-flex items-center gap-1.5 rounded-lg border border-fg/10 bg-fg/[0.03] px-2.5 py-2 text-xs text-fg/70 transition-colors hover:bg-fg/[0.08] hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent;
 }
@@ -1081,6 +1268,17 @@ function transcribeOnly() {
 summary::-webkit-details-marker {
   display: none;
 }
+.summary-byline {
+  @apply flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-b border-fg/10 pb-3;
+}
+.summary-byline > * { min-width: 0; max-width: 100%; }
+.summary-notice {
+  @apply mt-3 flex items-start gap-2 rounded-xl border border-warning/20 bg-warning/[0.07] px-3 py-2.5 text-[13px] leading-relaxed text-fg/90;
+}
+.summary-notice button {
+  @apply inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 font-medium hover:bg-fg/10 disabled:opacity-50;
+  margin-block: -4px;
+}
 .article { scrollbar-gutter: stable both-edges; }
 .article .summary-reading,.article .summary-toolbar-reading{width:100%;max-width:none;margin:0 auto;padding:0 var(--reader-pad) 16px;overflow-wrap:anywhere}
 .article .summary-toolbar-reading{gap:8px;margin-bottom:16px}
@@ -1089,6 +1287,23 @@ summary::-webkit-details-marker {
   inset: 0;
   z-index: 11;
 }
+.name-switch {
+  margin-inline-start: auto;
+  padding: 3px;
+  width: 32px;
+  border-radius: 999px;
+  background: rgb(var(--velo-fg)/.32);
+}
+.name-switch::after {
+  content: '';
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+[aria-checked=true] .name-switch { background: rgb(var(--velo-accent)); }
+[aria-checked=true] .name-switch::after { transform: translateX(13px); }
 .article .tools-popup {
   position: fixed;
   z-index: 12;
@@ -1129,13 +1344,18 @@ summary::-webkit-details-marker {
 }
 .tools-popup .summary-actions button:focus-visible { outline-offset: -2px; }
 .tools-popup .summary-actions button:last-child { color: rgb(var(--velo-danger)); }
-.article .summary-card{font-size:15px;line-height:1.75}
+.article .summary-card{font-size:15.5px;line-height:1.8}
+.article .summary-card[data-kind=topics] > h3 {
+  font-size: 19px;
+  margin-bottom: 12px;
+}
+.article .summary-reading > div > .summary-context + .summary-card { margin-top: 16px; }
 .article [data-kind=overview]{font-size:15.5px;text-wrap:pretty}
 .article :is([data-kind=questions], [data-kind=decisions]){border-left:3px solid rgb(var(--velo-accent));padding-left:16px}
 .article .summary-card:is([data-kind=questions], [data-kind=decisions]) h3{font-size:14px;color:rgb(var(--velo-accent));margin-bottom:3px}
-.article [data-kind=topics] :deep(.summary-body>div:has(h4)){margin-top:16px}
+.article [data-kind=topics] :deep(.summary-body>div:has(h4)){margin-top:20px}
 .article [data-kind=topics] :deep(.summary-body>div:first-child){margin-top:0}
-.article [data-kind=topics] :deep(h4){font-size:15px;line-height:1.6;color:rgb(var(--velo-fg))}
+.article [data-kind=topics] :deep(h4){font-size:16px;line-height:1.6;color:rgb(var(--velo-fg))}
 .article [data-kind=topics] :deep(.summary-body>div+p){margin-top:4px}
 .article .summary-card :deep(.summary-body){color:rgb(var(--velo-fg)/.87)}
 .article .summary-card :deep(.summary-body>p:first-child){margin-top:0}
@@ -1158,4 +1378,9 @@ summary::-webkit-details-marker {
 .article .summary-card :deep(.summary-body .select-none svg){fill:currentColor;stroke-width:1}
 .article .summary-card :deep(strong){font-weight:610;color:rgb(var(--velo-fg))}
 .article .summary-reading>div>[data-kind=decisions]{margin:19px 0 22px}
+.summary-card[data-kind=actions] :deep(table) { table-layout: fixed; overflow-wrap: anywhere; }
+.summary-card[data-kind=actions] :deep(td) { min-width: 0; }
+.summary-card[data-kind=actions] :deep(th.task-column) { width: 52%; }
+.summary-card[data-kind=actions] :deep(th) { font-size: 13px; }
+.summary-card[data-kind=actions] :deep(td) { padding-block: 12px; }
 </style>

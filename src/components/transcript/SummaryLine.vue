@@ -1,8 +1,8 @@
 <template>
-  <span class="block whitespace-pre-wrap break-words">
+  <span v-if="!citationsOnly" class="block whitespace-pre-wrap break-words">
     <template v-for="(part, index) in prose" :key="index">
-      <strong v-if="part.type === 'bold'" class="font-semibold text-fg/95">{{ part.text }}</strong>
-      <template v-else>{{ part.text }}</template>
+      <strong v-if="part.type === 'bold'" class="font-semibold text-fg/95"><SpeakerText :text="part.text" /></strong>
+      <SpeakerText v-else :text="part.text" />
     </template>
   </span>
   <span v-if="showTimestamps && citations.length" class="flex flex-wrap gap-1.5 mt-2 select-none">
@@ -15,6 +15,7 @@
       @click="emit('seek', part.seconds)"
     >
       <Play class="w-2.5 h-2.5" aria-hidden="true" />
+      <span v-if="!citationsOnly && speakerByTime?.get(part.seconds)" class="font-sans">{{ speakerByTime.get(part.seconds) }} · </span>
       {{ part.label }}
     </button>
     <button
@@ -32,12 +33,13 @@
 </template>
 
 <script setup lang="ts">
+import SpeakerText from './SpeakerText.vue';
 import type { InlinePart } from '@/utils/summaryMarkdown';
-import { computed, ref } from 'vue';
+import { computed, ref, inject, type ComputedRef } from 'vue';
 import { Play } from '@lucide/vue';
 import { useI18n } from '@/composables/useI18n';
 
-const props = withDefaults(defineProps<{ parts: InlinePart[]; showTimestamps?: boolean }>(), {
+const props = withDefaults(defineProps<{ parts: InlinePart[]; showTimestamps?: boolean; citationsOnly?: boolean }>(), {
   showTimestamps: false,
 });
 const prose = computed(() => {
@@ -49,6 +51,7 @@ const prose = computed(() => {
       : part,
   );
 });
+const speakerByTime = inject<ComputedRef<Map<number, string>>>('speakerByTime');
 const expanded = ref(false);
 const previewCount = 1;
 const citations = computed(() => {

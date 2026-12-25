@@ -2,6 +2,7 @@ import { createRenderer, h, reactive, type Component } from "vue";
 import type { Pinia } from "pinia";
 
 export class TestNode extends EventTarget {
+  readonly ownerDocument = { body: { offsetHeight: 0 } };
   children: TestNode[] = [];
   parent: TestNode | null = null;
   props: Record<string, unknown> = {};

@@ -16,6 +16,16 @@ pub struct GeneralSettings {
     pub auto_play_next: bool,
     #[serde(default = "default_show_summary_timestamps")]
     pub show_summary_timestamps: bool,
+    #[serde(default)]
+    pub hide_summary_speakers: bool,
+    #[serde(default)]
+    pub hide_pdf_speakers: bool,
+    #[serde(default)]
+    pub show_pdf_timestamps: bool,
+    #[serde(default)]
+    pub hide_pdf_timeline: bool,
+    #[serde(default)]
+    pub hide_copy_speakers: bool,
 }
 
 fn default_show_summary_timestamps() -> bool {
@@ -194,6 +204,11 @@ impl Default for AppSettings {
                 remember_playback_position: true,
                 auto_play_next: true,
                 show_summary_timestamps: false,
+                hide_summary_speakers: false,
+                hide_pdf_speakers: false,
+                show_pdf_timestamps: false,
+                hide_pdf_timeline: false,
+                hide_copy_speakers: false,
                 font_family: FontFamily::default(),
             },
             video: VideoSettings {
@@ -507,6 +522,32 @@ mod tests {
         assert_eq!(saved["general"]["show_summary_timestamps"], false);
         assert_eq!(saved["general"]["language"], "th");
         assert_eq!(saved["summary"]["instructions"], "Keep the agreed owner");
+    }
+
+    #[test]
+    fn speaker_visibility_defaults_and_roundtrip_are_independent() {
+        let mut legacy = serde_json::to_value(AppSettings::default()).unwrap();
+        let general = legacy["general"].as_object_mut().unwrap();
+        general.remove("hide_summary_speakers");
+        general.remove("hide_pdf_speakers");
+        general.remove("show_pdf_timestamps");
+        general.remove("hide_pdf_timeline");
+        general.remove("hide_copy_speakers");
+        let mut parsed: AppSettings = serde_json::from_value(legacy).unwrap();
+        assert!(!parsed.general.hide_summary_speakers);
+        assert!(!parsed.general.hide_pdf_speakers);
+        assert!(!parsed.general.hide_copy_speakers);
+        assert!(!parsed.general.show_pdf_timestamps);
+        assert!(!parsed.general.hide_pdf_timeline);
+        parsed.general.show_pdf_timestamps = true;
+        parsed.general.hide_pdf_timeline = true;
+        parsed.general.hide_pdf_speakers = true;
+        let saved = serde_json::to_value(parsed).unwrap();
+        assert_eq!(saved["general"]["hide_pdf_speakers"], true);
+        assert_eq!(saved["general"]["show_pdf_timestamps"], true);
+        assert_eq!(saved["general"]["hide_pdf_timeline"], true);
+        assert_eq!(saved["general"]["hide_summary_speakers"], false);
+        assert_eq!(saved["general"]["hide_copy_speakers"], false);
     }
 
     #[test]

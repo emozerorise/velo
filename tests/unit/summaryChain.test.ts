@@ -232,6 +232,18 @@ describe('the transcribe-and-summarise chain', () => {
     expect(store.apiKeyRejected).toBe(true);
   });
 
+  it.each([true, false])('waits for speaker review with cached transcript %s', async (cached) => {
+    const speech = useTranscriptStore();
+    speech.reviewVoices = true;
+    if (cached) speech.transcript = transcript();
+    await useSummaryStore().transcribeAndSummarise();
+    if (!cached) emit('velo://transcript-ready', transcript());
+    await settle();
+    expect(speech.speakerReview).toEqual({ path: PATH, resume: true });
+    expect(called('summary_generate')).toBe(false);
+    expect(useSummaryStore().isRunning).toBe(false);
+  });
+
   it('summarises once the transcript it started lands', async () => {
     const store = useSummaryStore();
     await store.transcribeAndSummarise();

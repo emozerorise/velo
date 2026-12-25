@@ -22,6 +22,8 @@ pub struct RunStats {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Transcript {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speakers: Option<super::speakers::Speakers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunStats>,
     pub path: String,
     /// Language whisper reported, not the one that was requested.

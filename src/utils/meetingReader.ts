@@ -82,7 +82,7 @@ type Row = SummarySection["nodes"][number];
 
 // Only columnize explicitly labelled fields. Free-form names and deadlines
 // stay in the author's wording, even when another row has an owner.
-function taskCells(node: Row): InlinePart[][] | null {
+export function taskCells(node: Row): InlinePart[][] | null {
   if (node.type !== "bullet" || node.depth) return null;
   const fields = prose(node.parts).split(/\s*(?:\||;|·|—)\s*/u);
   if (fields.length !== 3) return null;

@@ -7,6 +7,11 @@ export interface GeneralSettings {
   remember_playback_position: boolean;
   auto_play_next: boolean;
   show_summary_timestamps: boolean;
+  hide_summary_speakers?: boolean;
+  hide_pdf_speakers?: boolean;
+  show_pdf_timestamps?: boolean;
+  hide_pdf_timeline?: boolean;
+  hide_copy_speakers?: boolean;
 }
 
 export interface VideoSettings {

@@ -279,7 +279,15 @@ pub(super) async fn run_internal(
         names::normalize(&markdown, &input.segments, &input.vocabulary)
     };
     let all = snapshot.packet(std::slice::from_ref(&(0..snapshot.len())))?;
+    let (markdown, omitted) = if resolved.settings.language == "th" && !excerpts {
+        super::generation::review_lines(&markdown, &input.segments, &input.vocabulary)
+    } else {
+        (markdown, 0)
+    };
     let labels = all.labels.iter().map(String::as_str).collect();
+    if omitted > 0 && validation::blocks(&markdown).is_empty() {
+        return Err(VeloError::Summary("summary_thai_review".into()));
+    }
     validation::validate(&markdown, &labels).map_err(VeloError::Summary)?;
     check_cancel(cancel)?;
     let summary = Summary {
@@ -295,7 +303,7 @@ pub(super) async fn run_internal(
         model: resolved.settings.model,
         language: resolved.settings.language,
         markdown: validation::render_references(&markdown, &input.segments),
-        omitted_uncertain_claims: None,
+        omitted_uncertain_claims: (omitted > 0).then_some(omitted),
         created_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|t| t.as_secs())

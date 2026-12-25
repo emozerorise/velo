@@ -1,3 +1,4 @@
+import { recordModel } from '@/utils/summaryModelHistory';
 import { stageClock, type Estimate } from '@/utils/stageTiming';
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
@@ -81,8 +82,8 @@ export const useSummaryStore = defineStore('summary', () => {
       summary.value !== null &&
       current !== undefined &&
       (summary.value.source_segments !== current ||
-        (summary.value.source_created_at != null &&
-          summary.value.source_created_at !== transcripts.transcript?.created_at))
+        ((summary.value.source_created_at != null || !!transcripts.transcript?.speakers) &&
+          summary.value.source_created_at !== (transcripts.transcript?.speakers?.revision ?? transcripts.transcript?.created_at)))
     );
   });
 
@@ -90,7 +91,7 @@ export const useSummaryStore = defineStore('summary', () => {
   const step = computed(() => {
     if (!chained.value || stage.value === null) return 0;
     const at = CHAIN_STEPS.indexOf(
-      ['reducing', 'reviewing', 'extracting_evidence', 'checking_evidence', 'composing_summary', 'writing_summary', 'checking_references', 'writing_parts', 'checking_consistency', 'replacing_parts', 'assembling_summary'].includes(stage.value) ? 'mapping' : stage.value,
+      ['reducing', 'reviewing', 'extracting_evidence', 'checking_evidence', 'composing_summary', 'writing_summary', 'checking_references', 'writing_parts', 'checking_consistency', 'replacing_parts', 'assembling_summary'].includes(stage.value) ? 'mapping' : stage.value === 'naming' ? 'transcribing' : stage.value,
     );
     return at < 0 ? 0 : at + 1;
   });
@@ -150,6 +151,7 @@ export const useSummaryStore = defineStore('summary', () => {
       if (event.payload.path !== currentPath()) return;
       loadGeneration++;
       summary.value = event.payload;
+      if (status.value) recordModel(status.value, event.payload.model);
       streamed.value = '';
       resetJob();
     });
@@ -172,6 +174,11 @@ export const useSummaryStore = defineStore('summary', () => {
       if (!chained.value || event.payload.path !== currentPath()) return;
       // The transcription stage is over. Clearing it hands the run to the
       // summariser, which otherwise sees a job already in flight and stops.
+      if (transcripts.reviewVoices && !transcripts.captionSource) {
+        resetJob();
+        transcripts.speakerReview = { path: event.payload.path, resume: true };
+        return;
+      }
       stage.value = null;
       void summarise();
     });
@@ -302,7 +309,8 @@ export const useSummaryStore = defineStore('summary', () => {
     error.value = null;
 
     if ((transcripts.hasTranscript && !model) || transcripts.captionSource) {
-      await summarise();
+      if (transcripts.reviewVoices && !transcripts.captionSource) transcripts.reviewSpeakers(true);
+      else await summarise();
       return;
     }
 
@@ -326,7 +334,7 @@ export const useSummaryStore = defineStore('summary', () => {
     chained.value = false;
 
     try {
-      if (running === 'extracting' || running === 'transcribing') {
+      if (running === 'extracting' || running === 'transcribing' || running === 'naming') {
         await transcripts.cancel();
         resetJob();
       } else if (

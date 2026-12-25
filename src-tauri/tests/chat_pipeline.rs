@@ -569,6 +569,7 @@ async fn chat_never_writes_summary_or_transcript_cache() {
         .to_string();
     transcripts
         .save(&Transcript {
+            speakers: None,
             run: None,
             path: alias.clone(),
             language: "en".into(),
@@ -619,6 +620,21 @@ async fn chat_never_writes_summary_or_transcript_cache() {
         .await
         .unwrap();
     assert_eq!(before, snapshot());
+
+    let (_, mut edited, _) = load_snapshot(&root.media(), &transcripts, &summaries).unwrap();
+    let count = edited.segments.len();
+    let original = edited.segments[0].text.clone();
+    edited
+        .set_speakers(vec![Some(0); count], vec!["Nid".into()])
+        .unwrap();
+    transcripts.save(&edited).unwrap();
+    let (_, named, outdated) = load_snapshot(&root.media(), &transcripts, &summaries).unwrap();
+    assert!(outdated.is_none());
+    assert_eq!(named.segments[0].text, format!("Nid: {original}"));
+    assert_eq!(
+        transcripts.load(&edited.path).unwrap().segments[0].text,
+        original
+    );
 }
 
 #[tokio::test]
@@ -701,6 +717,7 @@ fn canonical_cache_miss_uses_latest_alias_without_migrating_files() {
         let path = alias.to_str().unwrap().to_string();
         store
             .save(&Transcript {
+                speakers: None,
                 run: None,
                 path: path.clone(),
                 language: "en".into(),

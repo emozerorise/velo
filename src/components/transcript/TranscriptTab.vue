@@ -82,6 +82,9 @@
       </select>
     </label>
 
+    <label class="flex items-center gap-2 text-sm">
+      <input v-model="store.reviewVoices" type="checkbox" /> {{ t('speakers.option') }}
+    </label>
     <button
       class="reader-primary min-h-10 px-5 py-2 active:scale-[0.98]"
       @click="store.generate()"
@@ -115,6 +118,9 @@
             @click="query = ''; searchField?.focus()"
           ><X aria-hidden="true" /></button>
         </div>
+        <button v-if="!store.captionSource" :title="t('speakers.manage')" :aria-label="t('speakers.manage')" @click="store.reviewSpeakers()">
+          <Users /><span v-if="reading">{{ t('speakers.manage') }}</span>
+        </button>
         <button
           :title="t('transcript.copy')"
           :aria-label="copied ? t('summary.copied') : t('transcript.copy')"
@@ -171,6 +177,7 @@
 </template>
 
 <script setup lang="ts">
+import { Users } from '@lucide/vue';
 import SpeechInstaller from '@/components/transcript/SpeechInstaller.vue';
 import { useSettingsStore } from '@/stores/settingsStore';
 import AudioJobProgress from './AudioJobProgress.vue';
@@ -234,7 +241,7 @@ const needsModel = computed(
     !(store.typhoon ? store.engine.typhoon_ready : store.engine.ready),
 );
 const visibleSegments = computed(() => {
-  const segments = store.transcript?.segments ?? [];
+  const segments = store.speakerRows;
   const pattern = filter.value;
   return segments
     .map((segment, index) => ({ segment, index }))
@@ -270,7 +277,7 @@ watch(
 );
 
 async function copyAll() {
-  const segments = store.transcript?.segments ?? [];
+  const segments = store.speakerRows;
   const text = segments
     .map((s) => `[${formatTime(s.start)}] ${s.text}`)
     .join('\n');

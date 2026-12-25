@@ -5835,6 +5835,7 @@ dependencies = [
  "rayon",
  "reqwest",
  "rubato",
+ "rustfft",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -11,6 +11,14 @@
  */
 :root {
   color-scheme: dark;
+  --speaker-0: #8cc5ff;
+  --speaker-1: #cba8ff;
+  --speaker-2: #62dfbc;
+  --speaker-3: #ffc07c;
+  --speaker-4: #ff9dbf;
+  --speaker-5: #7edeee;
+  --speaker-6: #c4df83;
+  --speaker-7: #ffa597;
   --reader-font: var(--velo-font, var(--system-font));
   --system-font: -apple-system-body, ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
   --reader-box: 48 48 49;
@@ -28,6 +36,14 @@
 
 .light {
   color-scheme: light;
+  --speaker-0: #125eba;
+  --speaker-1: #7135ae;
+  --speaker-2: #006b54;
+  --speaker-3: #934507;
+  --speaker-4: #a42259;
+  --speaker-5: #00677e;
+  --speaker-6: #496503;
+  --speaker-7: #a23826;
   --reader-box: 255 255 255;
   --velo-bg: 241 243 246;
   --velo-chrome: 247 247 248;
@@ -42,3 +58,12 @@
   --velo-warning: 217 119 6;
   --velo-danger: 220 38 38;
 }
+
+[data-speaker-tone="0"] { color: var(--speaker-0); }
+[data-speaker-tone="1"] { color: var(--speaker-1); }
+[data-speaker-tone="2"] { color: var(--speaker-2); }
+[data-speaker-tone="3"] { color: var(--speaker-3); }
+[data-speaker-tone="4"] { color: var(--speaker-4); }
+[data-speaker-tone="5"] { color: var(--speaker-5); }
+[data-speaker-tone="6"] { color: var(--speaker-6); }
+[data-speaker-tone="7"] { color: var(--speaker-7); }

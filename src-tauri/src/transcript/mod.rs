@@ -10,6 +10,7 @@ pub mod profile;
 mod vad;
 use options::{Options, Recognizer};
 pub mod model;
+pub mod speakers;
 pub mod store;
 pub mod types;
 pub mod worker;
@@ -28,6 +29,8 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 pub struct TranscriptState {
+    pub draft: Arc<Mutex<Option<(String, u64, speakers::Draft)>>>,
+    pub grouping: Arc<AtomicBool>,
     pub profiling: Arc<AtomicBool>,
     pub store: Arc<TranscriptStore>,
     pub app_data_dir: PathBuf,
@@ -59,6 +62,8 @@ impl TranscriptState {
             .map_err(|e| VeloError::Storage(format!("Could not get app data dir: {}", e)))?;
 
         Ok(Self {
+            draft: Arc::default(),
+            grouping: Arc::new(AtomicBool::new(false)),
             profiling: Arc::new(AtomicBool::new(false)),
             store: Arc::new(TranscriptStore::new(app_handle)?),
             app_data_dir,
@@ -170,6 +175,7 @@ impl TranscriptState {
         device: engine::TranscriptionDevice,
         mut options: Options,
         lease: JobLease,
+        after_recognition: impl FnOnce(&mut Transcript, &std::path::Path, &AtomicBool) + Send + 'static,
     ) -> Result<()> {
         let store = self.store.clone();
         let work_dir = store.work_dir()?;
@@ -218,15 +224,13 @@ impl TranscriptState {
         std::thread::Builder::new()
             .name("velo-transcribe".into())
             .spawn(move || {
-                let _lease = lease;
-                let _cleanup = TranscriptCleanup {
+                let cleanup = TranscriptCleanup {
                     app: app.clone(),
                     cancel: cancel.clone(),
                 };
                 let wav = work_dir.join("job.wav");
                 let result = run_job(
                     &app,
-                    &store,
                     &model,
                     &media_path,
                     &language,
@@ -236,9 +240,22 @@ impl TranscriptState {
                     original != options.model,
                     &wav,
                     &cancel,
-                );
+                )
+                .and_then(|mut transcript| {
+                    // Reuse the extracted audio before publishing a single revision
+                    // to the cache and the chained summary listener.
+                    after_recognition(&mut transcript, &wav, &cancel);
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(VeloError::Player("Transcription cancelled".into()));
+                    }
+                    store.save(&transcript)?;
+                    Ok(transcript)
+                });
                 let _ = std::fs::remove_file(&wav);
 
+                // A ready listener may immediately acquire the decoder for speaker review.
+                drop(cleanup);
+                drop(lease);
                 match result {
                     Ok(transcript) => {
                         info!("transcript ready");
@@ -308,7 +325,6 @@ fn notify_model_change(app: &AppHandle, path: &str, model: Recognizer) {
 #[allow(clippy::too_many_arguments)]
 fn run_job(
     app: &AppHandle,
-    store: &TranscriptStore,
     model: &std::path::Path,
     media_path: &str,
     language: &str,
@@ -418,6 +434,7 @@ fn run_job(
         return Err(VeloError::Player("No speech detected".into()));
     }
     let transcript = Transcript {
+        speakers: None,
         run: Some(types::RunStats {
             elapsed_ms: started.elapsed().as_millis() as u64,
             mode: options.mode,
@@ -443,6 +460,5 @@ fn run_job(
         segments,
     };
 
-    store.save(&transcript)?;
     Ok(transcript)
 }

@@ -11,6 +11,57 @@ import { setLocale } from '@/composables/useI18n';
 import { mountView } from './helpers/mountView';
 
 describe('source-aware summary navigation', () => {
+  it('shows the saved model and assigned names without opening tools or starting review', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    setLocale('th');
+    const path = '/voice.aac';
+    const player = usePlayerStore();
+    player.mediaInfo = { path } as NonNullable<typeof player.mediaInfo>;
+    const transcripts = useTranscriptStore();
+    transcripts.transcript = {
+      path, language: 'th', model: 'asr', prompt: '', created_at: 1,
+      segments: [{ start: 0, end: 1, text: 'A' }, { start: 1, end: 2, text: 'B' }],
+      speakers: { revision: 2, groups: [0, 1], names: ['มายด์', '', 'Unused'] },
+    };
+    const store = useSummaryStore();
+    store.summary = {
+      path, model: 'saved-model', language: 'th', created_at: 3, source_created_at: 2,
+      source_segments: 2, markdown: 'คุณมายด์เสนอแนวทาง\n\nข้อความกลาง',
+    };
+    const view = mountView(SummaryTab, { reading: true, moments: [], tools: false }, pinia);
+    expect(view.find('summary-author').text).toBe('saved-model');
+    expect(view.find('speaker-name-0').text).toBe('มายด์');
+    const highlighted = () => view.nodes().find(n => n.text === 'คุณมายด์');
+    expect(highlighted()?.props['data-speaker-tone']).toBe(0);
+    view.find('speaker-filter-0').trigger('click');
+    await nextTick();
+    expect(view.find('speaker-filter-0').props['aria-pressed']).toBe(true);
+    expect(highlighted()).toBeDefined();
+    expect(view.nodes().some(n => n.text === 'ข้อความกลาง')).toBe(false);
+    view.find('all-speakers').trigger('click');
+    await nextTick();
+    expect(view.nodes().some(n => n.text === 'ข้อความกลาง')).toBe(true);
+    expect(transcripts.speakerReview).toBeNull();
+    expect(() => view.find('refresh-stale')).toThrow();
+    transcripts.transcript.speakers!.revision++;
+    await nextTick();
+    expect(view.find('refresh-stale')).toBeTruthy();
+    expect(highlighted()).toBeUndefined();
+    expect(view.find('speaker-name-0').text).toBe('มายด์');
+    view.find('edit-speakers').trigger('click');
+    expect(transcripts.speakerReview).toEqual({ path, resume: false });
+    transcripts.speakerReview = null;
+    store.summary = null;
+    await nextTick();
+    expect(view.find('speaker-name-0').text).toBe('มายด์');
+    transcripts.transcript.path = '/different.aac';
+    await nextTick();
+    expect(() => view.find('speaker-names')).toThrow();
+    view.unmount();
+    setLocale('en');
+  });
+
   it('keeps the transcript and shows the saved summary until deletion succeeds', async () => {
     setActivePinia(createPinia());
     setLocale('en');
@@ -75,20 +126,25 @@ describe('source-aware summary navigation', () => {
     const discard = vi.spyOn(store, 'discard').mockResolvedValue();
     const summarise = vi.spyOn(store, 'summarise').mockResolvedValue();
     const view = mountView(SummaryTab, {}, getActivePinia()!);
-    view
-      .nodes()
-      .find(
-        (node) =>
-          node.tagName === 'BUTTON' &&
-          node.children.some((child) => child.text.includes('Summarise again')),
-      )!
-      .trigger('click');
+    useTranscriptStore().transcript = {
+      path: '/sample.mp3', language: 'en', model: 'local', prompt: '', created_at: 1,
+      segments: [{ start: 0, end: 1, text: 'A' }, { start: 1, end: 2, text: 'B' }],
+    };
+    await nextTick();
+    view.find('refresh-stale').trigger('click');
     await nextTick();
     await vi.waitFor(() => expect(view.find('model-first')).toBeTruthy());
     expect(probe).toHaveBeenCalledOnce();
     expect(summarise).not.toHaveBeenCalled();
     view.find('model-first').trigger('click');
     await nextTick();
+    expect(view.find('model-first').props['aria-pressed']).toBe(true);
+    expect(view.find('model-second').props['aria-pressed']).toBe(false);
+    view.find('model-second').trigger('click');
+    await nextTick();
+    expect(view.find('model-first').props['aria-pressed']).toBe(false);
+    expect(view.find('model-second').props['aria-pressed']).toBe(true);
+    expect(probe).toHaveBeenCalledOnce();
     view.find('back-to-summary').trigger('click');
     await nextTick();
     expect(save).not.toHaveBeenCalled();

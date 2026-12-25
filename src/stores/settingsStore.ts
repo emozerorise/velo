@@ -37,6 +37,11 @@ export const useSettingsStore = defineStore("settings", () => {
       remember_playback_position: true,
       auto_play_next: true,
       show_summary_timestamps: false,
+      hide_summary_speakers: false,
+      hide_pdf_speakers: false,
+      show_pdf_timestamps: false,
+      hide_pdf_timeline: false,
+      hide_copy_speakers: false,
     },
     video: {
       hardware_acceleration: true,
@@ -141,6 +146,14 @@ export const useSettingsStore = defineStore("settings", () => {
     format?: SummaryFormat;
     meeting_detail?: MeetingDetail;
     showTimestamps?: boolean;
+    pdfOption?: {
+      key: "show_pdf_timestamps" | "hide_pdf_timeline" | "hide_pdf_speakers";
+      value: boolean;
+    };
+    speakerOption?: {
+      key: "hide_summary_speakers" | "hide_pdf_speakers" | "hide_copy_speakers";
+      hidden: boolean;
+    };
     instructions?: string;
   }): Promise<boolean> {
     if (summaryOptionsSaving.value) return false;
@@ -151,6 +164,10 @@ export const useSettingsStore = defineStore("settings", () => {
         general: { ...settings.value.general },
         summary: { ...settings.value.summary },
       };
+      if (options.pdfOption)
+        next.general[options.pdfOption.key] = options.pdfOption.value;
+      if (options.speakerOption)
+        next.general[options.speakerOption.key] = options.speakerOption.hidden;
       if (options.showTimestamps !== undefined)
         next.general.show_summary_timestamps = options.showTimestamps;
       if (options.instructions !== undefined)
@@ -162,6 +179,10 @@ export const useSettingsStore = defineStore("settings", () => {
         await settingsService.save(next);
         // Commit only these fields after disk succeeds; a failed save must not
         // pretend a new prompt or reading preference will survive a restart.
+        if (options.pdfOption)
+          settings.value.general[options.pdfOption.key] = options.pdfOption.value;
+        if (options.speakerOption)
+          settings.value.general[options.speakerOption.key] = options.speakerOption.hidden;
         if (options.showTimestamps !== undefined)
           settings.value.general.show_summary_timestamps =
             options.showTimestamps;

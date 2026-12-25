@@ -17,6 +17,7 @@ mod names;
 mod parts;
 pub mod pipeline;
 pub mod prompt;
+pub mod speaker_names;
 pub mod store;
 mod thai_article;
 pub mod transport;
@@ -44,6 +45,7 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 pub struct SummaryState {
+    pub name_job: Mutex<Option<(String, crate::jobs::JobCancel)>>,
     pub store: Arc<SummaryStore>,
     /// The one summary allowed to run at a time, with its cancel flag.
     pub active: Mutex<Option<ActiveJob>>,
@@ -110,6 +112,7 @@ impl SummaryState {
     pub fn new(app_handle: &tauri::AppHandle) -> Result<Self> {
         Ok(Self {
             store: Arc::new(SummaryStore::new(app_handle)?),
+            name_job: Mutex::default(),
             active: Mutex::new(None),
             credentials: ApiKeyStore::for_app(&app_handle.config().identifier),
         })

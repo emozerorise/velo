@@ -21,9 +21,11 @@ export default mergeConfig(
           "**/libraryBrowser.test.ts",
           "**/workspaceTools.test.ts",
           "**/inlineChat.test.ts",
+          "**/speakerReview.test.ts",
           "**/dictationControl.test.ts",
           "**/summaryFormatControls.test.ts",
           "**/summaryNavigation.test.ts",
+          "**/summaryModelPicker.test.ts",
           "**/readingTransport.test.ts",
         ].map((pattern) =>
           normalizePath(
